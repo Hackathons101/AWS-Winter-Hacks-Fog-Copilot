@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/vite-env.d.ts","./src/config/modelconfig.ts","./src/services/framedispatcher.ts","./src/services/modelcache.ts","./src/types/messages.ts","./src/vision/webglpreprocess.ts","./src/vision/yolopostprocess.ts","./src/workers/detection.worker.ts"],"version":"5.9.3"}

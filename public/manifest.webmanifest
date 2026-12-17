@@ -1,0 +1,18 @@
+{
+  "name": "Fog Copilot",
+  "short_name": "FogCopilot",
+  "description": "Real-time winter fog driving assistant with WebGL contrast stretch and edge YOLO detection",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#070b12",
+  "theme_color": "#070b12",
+  "icons": [
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
