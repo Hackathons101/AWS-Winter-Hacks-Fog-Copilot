@@ -1,7 +1,6 @@
 {
-  "app": {
-    "name": "fog-copilot"
-  },
+  "name": "fog-copilot",
+  "spa_fallback": "/index.html",
   "deploy": {
     "install": "npm ci",
     "build": "npm run build",

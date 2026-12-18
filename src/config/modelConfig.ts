@@ -8,8 +8,11 @@ export const MODEL_CACHE_NAME = 'fog-copilot-models-v1';
  *   https://fog-copilot-bucket1.s3.ap-south-1.amazonaws.com/models/yolo11n_320.onnx
  * Falls back to local /models/yolo11n_320.onnx for offline/local verification.
  */
+export const AWS_S3_MODEL_URL =
+  'https://fog-copilot-bucket1.s3.ap-south-1.amazonaws.com/models/yolo11n_320.onnx';
+
 export const DEFAULT_MODEL_URL =
-  import.meta.env.VITE_MODEL_URL?.trim() || '/models/yolo11n_320.onnx';
+  import.meta.env.VITE_MODEL_URL?.trim() || AWS_S3_MODEL_URL;
 
 export interface ContrastSettings {
   /** Multiplicative contrast around 0.5 midpoint (1.0 = neutral, 1.4-2.2 = fog cut) */
