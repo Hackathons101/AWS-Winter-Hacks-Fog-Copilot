@@ -58,6 +58,8 @@ export function App() {
   confRef.current = confThreshold;
   const showPreviewRef = useRef(showPrepassPreview);
   showPreviewRef.current = showPrepassPreview;
+  const videoFileUrlRef = useRef<string | null>(null);
+  videoFileUrlRef.current = videoFileUrl;
 
   useEffect(() => {
     void isModelCached(modelUrl).then(setIsCachedLocally);
@@ -238,8 +240,9 @@ export function App() {
           },
         });
         streamRef.current = stream;
+        video.removeAttribute('src');
+        video.load();
         video.srcObject = stream;
-        video.src = '';
         await video.play();
       } else {
         if (!videoFileUrl) {
@@ -287,6 +290,7 @@ export function App() {
     if (videoFileUrl) URL.revokeObjectURL(videoFileUrl);
     setVideoFileUrl(URL.createObjectURL(file));
     setInputMode('video');
+    e.target.value = '';
   };
 
   const handleClearCache = async () => {
@@ -300,9 +304,12 @@ export function App() {
     return () => {
       stopPipeline();
       workerRef.current?.terminate();
-      if (videoFileUrl) URL.revokeObjectURL(videoFileUrl);
+      workerRef.current = null;
+      if (videoFileUrlRef.current) {
+        URL.revokeObjectURL(videoFileUrlRef.current);
+      }
     };
-  }, [stopPipeline, videoFileUrl]);
+  }, [stopPipeline]);
 
   const fpsOk = (telemetry?.fps ?? 0) >= 10;
   const prepassOk = (telemetry?.prepassMs ?? 0) <= 2.5;
