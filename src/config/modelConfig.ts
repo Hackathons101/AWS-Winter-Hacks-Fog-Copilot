@@ -5,7 +5,7 @@ export const MODEL_CACHE_NAME = 'fog-copilot-models-v1';
 /**
  * Set VITE_MODEL_URL in .env.local or AWS Amplify environment variables
  * to point to your AWS S3 / CloudFront ONNX model object, e.g.:
- *   https://your-bucket.s3.ap-south-1.amazonaws.com/models/yolo11n_320.onnx
+ *   https://fog-copilot-bucket1.s3.ap-south-1.amazonaws.com/models/yolo11n_320.onnx
  * Falls back to local /models/yolo11n_320.onnx for offline/local verification.
  */
 export const DEFAULT_MODEL_URL =
