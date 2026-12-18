@@ -4,6 +4,7 @@ import basicSsl from '@vitejs/plugin-basic-ssl';
 import { viteStaticCopy } from 'vite-plugin-static-copy';
 
 export default defineConfig(({ command }) => ({
+  envDir: '..',
   plugins: [
     react(),
     // HTTPS is required for Android Chrome camera access (getUserMedia) & Service Workers on LAN

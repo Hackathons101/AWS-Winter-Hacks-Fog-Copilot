@@ -5,7 +5,7 @@
   2. Ensures S3 bucket 'fog-copilot-bucket1' has CORS + public-read for models/*
   3. Checks/uploads models/yolo11n_320.onnx to S3 (pass -UploadModel to force re-upload)
   4. Creates Amplify Gen 3 app 'fog-copilot' if needed and sets VITE_MODEL_URL
-  5. Runs local 'npm run build' check
+  5. Runs local 'pnpm build' check
   6. Deploys the PWA to AWS Amplify Gen 3 (preview environment, HTTPS)
 #>
 
@@ -14,7 +14,7 @@ param(
   [string]$AppName = "fog-copilot",
   [string]$BucketName = "fog-copilot-bucket1",
   [string]$ModelKey = "models/yolo11n_320.onnx",
-  [string]$LocalModelFile = "public/models/yolo11n_320.onnx",
+  [string]$LocalModelFile = "app/public/models/yolo11n_320.onnx",
   [switch]$UploadModel,
   [switch]$SkipS3Config
 )
@@ -121,7 +121,7 @@ aws amplifygen3 var set VITE_MODEL_URL $ModelUrl -e preview --app $AppName --reg
 
 Write-Host "6. Running local production build check..." -ForegroundColor Cyan
 [System.IO.File]::WriteAllText((Join-Path (Get-Location) ".env.production"), "VITE_MODEL_URL=$ModelUrl`n")
-npm run build
+pnpm build
 if ($LASTEXITCODE -ne 0) { Write-Error "Local build failed." }
 
 Write-Host "7. Deploying web app to AWS Amplify Gen 3 (preview, region: $Region)..." -ForegroundColor Cyan

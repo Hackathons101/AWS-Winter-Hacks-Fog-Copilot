@@ -5,6 +5,14 @@
   "scripts": {
     "dev": "pnpm --filter fog-copilot-phase0 dev",
     "build": "pnpm --filter fog-copilot-phase0 build",
-    "preview": "pnpm --filter fog-copilot-phase0 preview"
+    "preview": "pnpm --filter fog-copilot-phase0 preview",
+    "test": "pnpm -r --if-present test",
+    "lint": "eslint . --ext .ts,.tsx"
+  },
+  "devDependencies": {
+    "@typescript-eslint/eslint-plugin": "^8.0.0",
+    "@typescript-eslint/parser": "^8.0.0",
+    "eslint": "^8.57.0",
+    "typescript": "^5.7.3"
   }
 }
