@@ -376,7 +376,7 @@ export function App() {
               type="url"
               value={modelUrl}
               onChange={(e) => setModelUrl(e.target.value)}
-              disabled={isRunning || isInitializing}
+              readOnly
             />
             <div className="row-gap">
               <button
