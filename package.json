@@ -1,0 +1,10 @@
+{
+  "name": "fog-copilot-monorepo",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "dev": "pnpm --filter fog-copilot-phase0 dev",
+    "build": "pnpm --filter fog-copilot-phase0 build",
+    "preview": "pnpm --filter fog-copilot-phase0 preview"
+  }
+}
