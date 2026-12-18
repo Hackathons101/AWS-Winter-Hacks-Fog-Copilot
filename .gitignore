@@ -1,9 +1,24 @@
+# Dependencies
 node_modules/
+
+# Build output
 dist/
+**/dist/
+
+# Amplify
 .amplify/
+
+# Environment variables and secrets
 .env
-.env.local
-.env.production
-.env.example
+.env.*
+!.env.example
+
+# ML models and checkpoints
 public/models/*.onnx
 *.pt
+
+# TypeScript build cache
+*.tsbuildinfo
+
+# Optional: local logs
+*.log

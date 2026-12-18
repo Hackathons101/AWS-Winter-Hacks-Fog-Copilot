@@ -19,7 +19,7 @@ def main() -> None:
     parser.add_argument("--half", action="store_true", help="Export FP16 weights (WebGPU only)")
     args = parser.parse_args()
 
-    out_dir = Path("public/models")
+    out_dir = Path("app/public/models")
     out_dir.mkdir(parents=True, exist_ok=True)
     target_path = out_dir / "yolo11n_320.onnx"
 

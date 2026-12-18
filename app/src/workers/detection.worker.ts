@@ -1,7 +1,7 @@
 import * as ort from 'onnxruntime-web/webgpu';
-import type { WorkerRequest, WorkerResponse } from '../types/messages';
-import { FogContrastPreprocessor } from '../vision/webglPreprocess';
-import { postprocessYolo } from '../vision/yoloPostprocess';
+import type { WorkerRequest, WorkerResponse } from './messages';
+import { FogContrastPreprocessor } from '../inference/webglPreprocess';
+import { postprocessYolo } from '../inference/yoloPostprocess';
 
 let session: ort.InferenceSession | null = null;
 let preprocessor: FogContrastPreprocessor | null = null;

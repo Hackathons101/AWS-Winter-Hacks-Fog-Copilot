@@ -1,5 +1,5 @@
 import type { ContrastSettings } from '../config/modelConfig';
-import type { WorkerDetectRequest } from '../types/messages';
+import type { WorkerDetectRequest } from '../workers/messages';
 
 export interface DispatcherOptions {
   video: HTMLVideoElement;

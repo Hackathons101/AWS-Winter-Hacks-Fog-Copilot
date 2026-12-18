@@ -1,0 +1,18 @@
+# customHttp.yml sets extra headers that the server sends with your site. This one matters for performance. Your worker has this line:ts
+# ort.env.wasm.numThreads = crossOriginIsolated ? 4 : 1;
+
+# A page is only crossOriginIsolated if the server sends two headers, Cross-Origin-Opener-Policy: same-origin and Cross-Origin-Embedder-Policy: credentialless. Without them the browser blocks shared memory, and ONNX falls back to 1 thread instead of 4. Your local dev server already sends these headers (they're in vite.config.ts), so everything looks fast on your laptop. A deployed site doesn't send them unless you tell it to. It would then run slower on phones that use the WASM path, and could miss your 10 FPS target. WebGPU doesn't need the headers, but the WASM fallback does.
+
+# The catch is that customHttp.yml is a classic Amplify Hosting file, and I don't know whether the amplifygen3 CLI reads it or has its own way to set headers. Do two checks:
+
+# Run aws amplifygen3 help and look for anything about headers or rewrites.
+# After your next deploy, open the live site's DevTools console and type window.crossOriginIsolated. If it prints true, you're fine. If false, the headers aren't being sent yet.
+
+# If it's false, paste the aws amplifygen3 help output and I'll tell you where the headers should go.
+customHeaders:
+  - pattern: '**/*'
+    headers:
+      - key: Cross-Origin-Opener-Policy
+        value: same-origin
+      - key: Cross-Origin-Embedder-Policy
+        value: credentialless

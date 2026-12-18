@@ -1,13 +1,7 @@
 import type { ContrastSettings } from '../config/modelConfig';
+import { computeLetterbox, type LetterboxMeta } from '@fog/core';
 
-export interface LetterboxMeta {
-  scale: number;
-  padX: number;
-  padY: number;
-  srcWidth: number;
-  srcHeight: number;
-  inputSize: number;
-}
+export type { LetterboxMeta };
 
 export interface PreprocessResult {
   tensorData: Float32Array;
@@ -184,20 +178,8 @@ export class FogContrastPreprocessor {
     const srcH = bitmap.height;
     const N = this.inputSize;
 
-    const scale = Math.min(N / srcW, N / srcH);
-    const scaledW = Math.round(srcW * scale);
-    const scaledH = Math.round(srcH * scale);
-    const padX = Math.floor((N - scaledW) / 2);
-    const padY = Math.floor((N - scaledH) / 2);
-
-    const letterbox: LetterboxMeta = {
-      scale,
-      padX,
-      padY,
-      srcWidth: srcW,
-      srcHeight: srcH,
-      inputSize: N,
-    };
+    const { meta: letterbox, scaledW, scaledH } = computeLetterbox(srcW, srcH, N);
+    const { padX, padY } = letterbox;
 
     if (this.gl && this.program) {
       this.runWebGLPass(bitmap, contrast, padX, padY, scaledW, scaledH);

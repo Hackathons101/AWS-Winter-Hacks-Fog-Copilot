@@ -1,36 +1,34 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_CONTRAST_SETTINGS,
   DEFAULT_MODEL_URL,
   MODEL_INPUT_SIZE,
   type ContrastSettings,
-} from './config/modelConfig';
-import { FrameDispatcher } from './services/frameDispatcher';
+} from '../config/modelConfig';
+import {
+  DEFAULT_CONF_THRESHOLD,
+  DEFAULT_SHOW_PREPASS_PREVIEW,
+  IOU_THRESHOLD,
+} from '../config/store';
 import {
   clearModelCache,
   isModelCached,
-  loadModelWithCache,
   type ModelLoadProgress,
-} from './services/modelCache';
-import type {
-  DetectionBox,
-  WorkerInitRequest,
-  WorkerResponse,
-  WorkerTelemetry,
-} from './types/messages';
-
-type InputSourceMode = 'camera' | 'video';
+} from '../inference/modelCache';
+import { drawDetections, drawPrepassPreview } from '../outputs/hud';
+import {
+  Orchestrator,
+  type InputSourceMode,
+  type RuntimeSettings,
+} from '../pipeline/orchestrator';
+import type { DetectionBox, WorkerTelemetry } from '../workers/messages';
 
 export function App() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const workerRef = useRef<Worker | null>(null);
-  const dispatcherRef = useRef<FrameDispatcher | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const wakeLockRef = useRef<WakeLockSentinel | null>(null);
 
-  const [modelUrl, setModelUrl] = useState(DEFAULT_MODEL_URL);
+  const [modelUrl] = useState(DEFAULT_MODEL_URL);
   const [modelStatus, setModelStatus] = useState<string>('Not loaded');
   const [modelSource, setModelSource] = useState<'none' | 'cache' | 'network'>('none');
   const [modelProgress, setModelProgress] = useState<ModelLoadProgress | null>(null);
@@ -44,114 +42,34 @@ export function App() {
   const [videoFileUrl, setVideoFileUrl] = useState<string | null>(null);
 
   const [contrast, setContrast] = useState<ContrastSettings>(DEFAULT_CONTRAST_SETTINGS);
-  const [confThreshold, setConfThreshold] = useState(0.35);
-  const [showPrepassPreview, setShowPrepassPreview] = useState(true);
+  const [confThreshold, setConfThreshold] = useState(DEFAULT_CONF_THRESHOLD);
+  const [showPrepassPreview, setShowPrepassPreview] = useState(DEFAULT_SHOW_PREPASS_PREVIEW);
 
   const [telemetry, setTelemetry] = useState<WorkerTelemetry | null>(null);
   const [detections, setDetections] = useState<DetectionBox[]>([]);
   const [droppedFrames, setDroppedFrames] = useState(0);
 
-  // Refs read by FrameDispatcher without restarting the loop
-  const contrastRef = useRef(contrast);
-  contrastRef.current = contrast;
-  const confRef = useRef(confThreshold);
-  confRef.current = confThreshold;
-  const showPreviewRef = useRef(showPrepassPreview);
-  showPreviewRef.current = showPrepassPreview;
+  // Latest settings, read by the orchestrator on every frame without restarting the loop
+  const settingsRef = useRef<RuntimeSettings>({
+    contrast,
+    confThreshold,
+    iouThreshold: IOU_THRESHOLD,
+    returnPreview: showPrepassPreview,
+  });
+  settingsRef.current = {
+    contrast,
+    confThreshold,
+    iouThreshold: IOU_THRESHOLD,
+    returnPreview: showPrepassPreview,
+  };
   const videoFileUrlRef = useRef<string | null>(null);
   videoFileUrlRef.current = videoFileUrl;
 
-  useEffect(() => {
-    void isModelCached(modelUrl).then(setIsCachedLocally);
-  }, [modelUrl]);
-
-  const drawDetections = useCallback((boxes: DetectionBox[]) => {
-    const canvas = overlayCanvasRef.current;
-    const video = videoRef.current;
-    if (!canvas || !video) return;
-
-    const vw = video.videoWidth || 1280;
-    const vh = video.videoHeight || 720;
-    if (canvas.width !== vw || canvas.height !== vh) {
-      canvas.width = vw;
-      canvas.height = vh;
-    }
-
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-    ctx.lineWidth = Math.max(2, Math.round(vw / 320));
-    ctx.font = `600 ${Math.max(14, Math.round(vw / 42))}px system-ui, sans-serif`;
-
-    for (const box of boxes) {
-      const x = box.x * vw;
-      const y = box.y * vh;
-      const w = box.width * vw;
-      const h = box.height * vh;
-
-      const color = box.isRoadHazard ? '#22d3ee' : '#a3e635';
-      ctx.strokeStyle = color;
-      ctx.strokeRect(x, y, w, h);
-
-      const text = `${box.label} ${Math.round(box.score * 100)}%`;
-      const textWidth = ctx.measureText(text).width;
-      const pad = 6;
-      const labelH = Math.max(20, Math.round(vw / 34));
-      const labelY = Math.max(0, y - labelH);
-
-      ctx.fillStyle = 'rgba(7, 11, 18, 0.82)';
-      ctx.fillRect(x, labelY, textWidth + pad * 2, labelH);
-
-      ctx.fillStyle = color;
-      ctx.fillText(text, x + pad, labelY + labelH - 6);
-    }
-  }, []);
-
-  const drawPrepassPreview = useCallback((bitmap: ImageBitmap) => {
-    const canvas = previewCanvasRef.current;
-    if (!canvas) {
-      bitmap.close();
-      return;
-    }
-    if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
-      canvas.width = bitmap.width;
-      canvas.height = bitmap.height;
-    }
-    const ctx = canvas.getContext('2d');
-    ctx?.drawImage(bitmap, 0, 0);
-    bitmap.close();
-  }, []);
-
-  const initializeWorkerAndModel = useCallback(async () => {
-    setErrorMsg(null);
-    setIsInitializing(true);
-    setWorkerReady(false);
-
-    try {
-      workerRef.current?.terminate();
-      const worker = new Worker(
-        new URL('./workers/detection.worker.ts', import.meta.url),
-        { type: 'module' }
-      );
-      workerRef.current = worker;
-
-      const loaded = await loadModelWithCache(modelUrl, (prog) => {
-        setModelProgress(prog);
-      });
-
-      setModelSource(loaded.source);
-      setIsCachedLocally(true);
-      setModelStatus(
-        `${(loaded.byteLength / (1024 * 1024)).toFixed(2)} MB (${
-          loaded.source === 'cache' ? 'Local Cache Hit' : 'Downloaded from AWS'
-        } in ${loaded.loadMs.toFixed(0)} ms)`
-      );
-
-      await new Promise<void>((resolve, reject) => {
-        worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
-          const msg = event.data;
-          if (msg.type === 'READY') {
+  const orchestrator = useMemo(
+    () =>
+      new Orchestrator(
+        {
+          onReady: (info) => {
             setWorkerReady(true);
             setTelemetry((prev) => ({
               prepassMs: prev?.prepassMs ?? 0,
@@ -159,130 +77,75 @@ export function App() {
               postprocessMs: prev?.postprocessMs ?? 0,
               totalMs: prev?.totalMs ?? 0,
               fps: prev?.fps ?? 0,
-              executionProvider: msg.executionProvider,
-              prepassBackend: msg.prepassBackend,
+              executionProvider: info.executionProvider,
+              prepassBackend: info.prepassBackend,
             }));
-            resolve();
-          } else if (msg.type === 'RESULT') {
-            dispatcherRef.current?.markWorkerIdle();
-            setTelemetry(msg.telemetry);
-            setDetections(msg.detections);
-            setDroppedFrames(dispatcherRef.current?.getDroppedFrames() ?? 0);
-            drawDetections(msg.detections);
-            if (msg.previewBitmap) {
-              drawPrepassPreview(msg.previewBitmap);
+          },
+          onResult: (r) => {
+            setTelemetry(r.telemetry);
+            setDetections(r.detections);
+            setDroppedFrames(r.droppedFrames);
+            drawDetections(overlayCanvasRef.current, videoRef.current, r.detections);
+            if (r.previewBitmap) {
+              drawPrepassPreview(previewCanvasRef.current, r.previewBitmap);
             }
-          } else if (msg.type === 'ERROR') {
-            dispatcherRef.current?.markWorkerIdle();
-            setErrorMsg(msg.message);
-            reject(new Error(msg.message));
-          }
-        };
+          },
+          onError: setErrorMsg,
+        },
+        () => settingsRef.current
+      ),
+    []
+  );
 
-        worker.onerror = (err) => {
-          const message = err.message || 'Worker crashed';
-          setErrorMsg(message);
-          reject(new Error(message));
-        };
+  useEffect(() => {
+    void isModelCached(modelUrl).then(setIsCachedLocally);
+  }, [modelUrl]);
 
-        const initMsg: WorkerInitRequest = {
-          type: 'INIT',
-          modelBuffer: loaded.buffer,
-          inputSize: MODEL_INPUT_SIZE,
-          origin: window.location.origin,
-          crossOriginIsolated: window.crossOriginIsolated,
-        };
-        worker.postMessage(initMsg, [loaded.buffer]);
+  const initializeWorkerAndModel = useCallback(async () => {
+    setErrorMsg(null);
+    setIsInitializing(true);
+    setWorkerReady(false);
+    try {
+      await orchestrator.loadModel(modelUrl, {
+        onProgress: setModelProgress,
+        onLoaded: (loaded) => {
+          setModelSource(loaded.source);
+          setIsCachedLocally(true);
+          setModelStatus(
+            `${(loaded.byteLength / (1024 * 1024)).toFixed(2)} MB (${
+              loaded.source === 'cache' ? 'Local Cache Hit' : 'Downloaded from AWS'
+            } in ${loaded.loadMs.toFixed(0)} ms)`
+          );
+        },
       });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
       setIsInitializing(false);
     }
-  }, [drawDetections, drawPrepassPreview, modelUrl]);
+  }, [orchestrator, modelUrl]);
 
   const stopPipeline = useCallback(() => {
-    dispatcherRef.current?.stop();
-    dispatcherRef.current = null;
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-    }
-    if (wakeLockRef.current) {
-      void wakeLockRef.current.release().catch(() => undefined);
-      wakeLockRef.current = null;
-    }
-    if (videoRef.current) {
-      videoRef.current.pause();
-      videoRef.current.srcObject = null;
-    }
+    orchestrator.stop();
     setIsRunning(false);
-  }, []);
+  }, [orchestrator]);
 
   const startPipeline = useCallback(async () => {
     setErrorMsg(null);
-    if (!workerReady || !workerRef.current) {
+    if (!orchestrator.isReady()) {
       await initializeWorkerAndModel();
     }
-    if (!workerRef.current || !videoRef.current) return;
-
     const video = videoRef.current;
+    if (!video || !orchestrator.isReady()) return; // load failed; error is already shown
 
     try {
-      if (inputMode === 'camera') {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: false,
-          video: {
-            facingMode: { ideal: 'environment' },
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-            frameRate: { ideal: 30, min: 15 },
-          },
-        });
-        streamRef.current = stream;
-        video.removeAttribute('src');
-        video.load();
-        video.srcObject = stream;
-        await video.play();
-      } else {
-        if (!videoFileUrl) {
-          setErrorMsg('Please select a foggy dashcam MP4/WebM video file first.');
-          return;
-        }
-        video.srcObject = null;
-        video.src = videoFileUrl;
-        video.loop = true;
-        video.muted = true;
-        await video.play();
-      }
-
-      if ('wakeLock' in navigator) {
-        wakeLockRef.current = await navigator.wakeLock
-          .request('screen')
-          .catch(() => null);
-      }
-
-      const dispatcher = new FrameDispatcher({
-        video,
-        worker: workerRef.current,
-        getContrast: () => contrastRef.current,
-        getThresholds: () => ({ conf: confRef.current, iou: 0.45 }),
-        getReturnPreview: () => showPreviewRef.current,
-      });
-      dispatcherRef.current = dispatcher;
-      dispatcher.start();
+      await orchestrator.start(video, inputMode, videoFileUrl);
       setIsRunning(true);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
       stopPipeline();
     }
-  }, [
-    initializeWorkerAndModel,
-    inputMode,
-    stopPipeline,
-    videoFileUrl,
-    workerReady,
-  ]);
+  }, [orchestrator, initializeWorkerAndModel, inputMode, videoFileUrl, stopPipeline]);
 
   const handleVideoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -302,14 +165,12 @@ export function App() {
 
   useEffect(() => {
     return () => {
-      stopPipeline();
-      workerRef.current?.terminate();
-      workerRef.current = null;
+      orchestrator.dispose();
       if (videoFileUrlRef.current) {
         URL.revokeObjectURL(videoFileUrlRef.current);
       }
     };
-  }, [stopPipeline]);
+  }, [orchestrator]);
 
   const fpsOk = (telemetry?.fps ?? 0) >= 10;
   const prepassOk = (telemetry?.prepassMs ?? 0) <= 2.5;
@@ -375,7 +236,6 @@ export function App() {
               className="text-input"
               type="url"
               value={modelUrl}
-              onChange={(e) => setModelUrl(e.target.value)}
               readOnly
             />
             <div className="row-gap">
