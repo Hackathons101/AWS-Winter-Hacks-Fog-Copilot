@@ -1,11 +1,24 @@
 import { MODEL_INPUT_SIZE, type ContrastSettings } from '../config/modelConfig';
-import type { Detection, VisibilityResult } from '@fog/contracts';
+import type { 
+  Detection, 
+  VisibilityResult, 
+  GpsSource, 
+  RoadContext, 
+  VehicleState 
+} from '@fog/contracts';
 import {
   loadModelWithCache,
   type LoadedModelResult,
   type ModelLoadProgress,
 } from '../inference/modelCache';
 import { toDetections } from '../inference/detectionAdapter';
+import { CameraSource, type InputSourceMode } from '../inputs/cameraSource';
+import { BrowserGpsSource } from '../inputs/gpsSource';
+import type { LoadedRoute } from '../inputs/roadPresets';
+import {
+  VirtualDriveSource,
+  type VirtualMotionSnapshot,
+} from '../inputs/virtualDriveSource';
 import type {
   DetectionWorkerResponse,
   VisibilityWorkerResponse,
@@ -13,8 +26,11 @@ import type {
   WorkerTelemetry,
 } from '../workers/messages';
 import { FrameDispatcher } from './frameDispatcher';
+import { DEFAULT_ROAD_API_URL } from '../config/store';
+import { AwsRoadContextProvider } from '../inputs/roadContextProvider';
 
-export type InputSourceMode = 'camera' | 'video';
+export type { InputSourceMode };
+export type GpsMode = 'gps' | 'virtual' | 'off';
 
 /** Read by the dispatcher on every frame, so changes apply without restarting the loop. */
 export interface RuntimeSettings {
@@ -22,6 +38,7 @@ export interface RuntimeSettings {
   confThreshold: number;
   iouThreshold: number;
   returnPreview: boolean;
+  roadContextEnabled: boolean;
 }
 
 export interface OrchestratorEvents {
@@ -36,7 +53,9 @@ export interface OrchestratorEvents {
     droppedFrames: number;
   }): void;
   onVisibilityResult(result: VisibilityResult): void;
+  onVehicleState?(state: VehicleState): void;
   onError(message: string): void;
+  onRoadContext?(context: RoadContext): void;
 }
 
 export interface LoadModelOptions {
@@ -48,9 +67,11 @@ export class Orchestrator {
   private detectionWorker: Worker | null = null;
   private visibilityWorker: Worker | null = null;
   private dispatcher: FrameDispatcher | null = null;
-  private stream: MediaStream | null = null;
+  private readonly cameraSource = new CameraSource();
+  private gpsSource: GpsSource | null = null;
+  private virtualSource: VirtualDriveSource | null = null;
+  private latestVehicle: VehicleState | null = null;
   private wakeLock: WakeLockSentinel | null = null;
-  private video: HTMLVideoElement | null = null;
   private ready = false;
 
   constructor(
@@ -60,6 +81,10 @@ export class Orchestrator {
 
   public isReady(): boolean {
     return this.ready;
+  }
+
+  public getVehicleState(): VehicleState | null {
+    return this.latestVehicle;
   }
 
   private registerWorkerListeners(
@@ -213,32 +238,27 @@ export class Orchestrator {
     });
   }
 
-  /** Opens the camera or video file and starts the latest-frame dispatcher. */
+  /** Opens camera/video, starts optional live GPS, and starts frame dispatch. */
   public async start(
     video: HTMLVideoElement,
     mode: InputSourceMode,
-    videoFileUrl: string | null
+    videoFileUrl: string | null,
+    gpsMode: GpsMode = 'gps'
   ): Promise<void> {
     if (!this.ready || !this.detectionWorker || !this.visibilityWorker) {
       throw new Error('Model is not loaded yet.');
     }
-    this.video = video;
 
-    if (mode === 'camera') {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: {
-          facingMode: { ideal: 'environment' },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-          frameRate: { ideal: 30, min: 15 },
-        },
-      });
-      this.stream = stream;
-      video.removeAttribute('src');
-      video.load();
-      video.srcObject = stream;
-      await video.play();
+    await this.cameraSource.start(video, mode, videoFileUrl);
+
+    if ('wakeLock' in navigator) {
+      try {
+        this.wakeLock = await navigator.wakeLock.request('screen');
+        console.info('Screen wake lock acquired.');
+      } catch (error) {
+        this.wakeLock = null;
+        console.warn('Screen wake lock request failed:', error);
+      }
     } else {
       if (!videoFileUrl) {
         throw new Error('Please select a foggy dashcam MP4/WebM video file first.');
@@ -262,6 +282,30 @@ export class Orchestrator {
       console.warn('Screen Wake Lock API is not supported by this browser.');
     }
 
+    if (gpsMode === 'gps') {
+      const source: GpsSource = new BrowserGpsSource((msg) =>
+        this.events.onError(msg)
+      );
+      this.gpsSource = source;
+      try {
+        await source.start((state) => {
+          this.latestVehicle = state;
+          this.events.onVehicleState?.(state);
+          if (this.getSettings().roadContextEnabled) {
+            void this.roadProvider.get(state).then((ctx) => {
+              if (this.gpsSource === source) {
+                this.latestRoad = ctx;
+                this.events.onRoadContext?.(ctx);
+              }
+            });
+          }
+        });
+      } catch (err) {
+        // Non-fatal: keep vision pipeline running even if GPS is unavailable.
+        this.events.onError(err instanceof Error ? err.message : String(err));
+      }
+    }
+
     if (!this.dispatcher) {
       this.dispatcher = new FrameDispatcher({
         video,
@@ -279,17 +323,51 @@ export class Orchestrator {
     this.dispatcher.start();
   }
 
+  /** Starts continuous virtual driving along a fetched OpenStreetMap route (no camera/YOLO required). */
+  public async startVirtual(
+    route: LoadedRoute,
+    speedKmh: number,
+    onMotion?: (snap: VirtualMotionSnapshot) => void
+  ): Promise<void> {
+    this.stop();
+    const source = new VirtualDriveSource(route, speedKmh, onMotion);
+    this.virtualSource = source;
+    this.gpsSource = source;
+    await source.start((state) => {
+      this.latestVehicle = state;
+      this.events.onVehicleState?.(state);
+      if (this.getSettings().roadContextEnabled) {
+        void this.roadProvider.get(state).then((ctx) => {
+          if (this.gpsSource === source) {
+            this.latestRoad = ctx;
+            this.events.onRoadContext?.(ctx);
+          }
+        });
+      }
+    });
+  }
+
+  public setVirtualSpeedKmh(kmh: number): void {
+    this.virtualSource?.setSpeedKmh(kmh);
+  }
+  private readonly roadProvider = new AwsRoadContextProvider(DEFAULT_ROAD_API_URL);
+  private latestRoad: RoadContext | null = null;
+  public getRoadContext(): RoadContext | null {
+    return this.latestRoad;
+  }
+
   public stop(): void {
     this.dispatcher?.stop();
-    this.stream?.getTracks().forEach((t) => t.stop());
-    this.stream = null;
+    this.gpsSource?.stop();
+    this.gpsSource = null;
+    this.virtualSource = null;
+    this.latestVehicle = null;
+    this.cameraSource.stop();
+    this.roadProvider.reset();
+    this.latestRoad = null;
     if (this.wakeLock) {
       void this.wakeLock.release().catch(() => undefined);
       this.wakeLock = null;
-    }
-    if (this.video) {
-      this.video.pause();
-      this.video.srcObject = null;
     }
   }
 

@@ -8,6 +8,7 @@ import {
 } from '../config/modelConfig';
 import {
   DEFAULT_CONF_THRESHOLD,
+  DEFAULT_ROAD_CONTEXT_ENABLED,
   DEFAULT_SHOW_PREPASS_PREVIEW,
   IOU_THRESHOLD,
 } from '../config/store';
@@ -18,16 +19,29 @@ import {
 } from '../inference/modelCache';
 import { drawDetections, drawPrepassPreview } from '../outputs/hud';
 import {
+  fetchPresetRoute,
+  ROAD_PRESETS,
+  type LoadedRoute,
+} from '../inputs/roadPresets';
+import {
   Orchestrator,
+  type GpsMode,
   type InputSourceMode,
   type RuntimeSettings,
 } from '../pipeline/orchestrator';
-import type { WorkerTelemetry } from '../workers/messages';
+import type { DetectionBox, WorkerTelemetry } from '../workers/messages';
+import type { RoadContext, VehicleState } from '@fog/contracts';
+import { speedMpsToKmh } from '@fog/core';
+import {
+  VirtualDriveMap,
+  type VirtualDriveMapHandle,
+} from './VirtualDriveMap';
 
 export function App() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const virtualMapRef = useRef<VirtualDriveMapHandle | null>(null);
 
   const [modelUrl] = useState(DEFAULT_MODEL_URL);
   const [modelStatus, setModelStatus] = useState<string>('Not loaded');
@@ -50,6 +64,16 @@ export function App() {
   const [detections, setDetections] = useState<Detection[]>([]);
   const [droppedFrames, setDroppedFrames] = useState(0);
   const [visibilityResult, setVisibilityResult] = useState<VisibilityResult | null>(null);
+  const [gpsMode, setGpsMode] = useState<GpsMode>('gps');
+  const [vehicleState, setVehicleState] = useState<VehicleState | null>(null);
+  const [roadContextEnabled, setRoadContextEnabled] = useState(
+    DEFAULT_ROAD_CONTEXT_ENABLED
+  );
+  const [roadContext, setRoadContext] = useState<RoadContext | null>(null);
+  const [selectedPresetId, setSelectedPresetId] = useState<string>(ROAD_PRESETS[0].id);
+  const [virtualSpeedKmh, setVirtualSpeedKmh] = useState<number>(ROAD_PRESETS[0].defaultSpeedKmh);
+  const [virtualRoute, setVirtualRoute] = useState<LoadedRoute | null>(null);
+  const [isLoadingRoute, setIsLoadingRoute] = useState(false);
 
   // Latest settings, read by the orchestrator on every frame without restarting the loop
   const settingsRef = useRef<RuntimeSettings>({
@@ -57,12 +81,14 @@ export function App() {
     confThreshold,
     iouThreshold: IOU_THRESHOLD,
     returnPreview: showPrepassPreview,
+    roadContextEnabled,
   });
   settingsRef.current = {
     contrast,
     confThreshold,
     iouThreshold: IOU_THRESHOLD,
     returnPreview: showPrepassPreview,
+    roadContextEnabled,
   };
   const videoFileUrlRef = useRef<string | null>(null);
   videoFileUrlRef.current = videoFileUrl;
@@ -93,6 +119,8 @@ export function App() {
             }
           },
           onVisibilityResult: setVisibilityResult,
+          onVehicleState: setVehicleState,
+          onRoadContext: setRoadContext,
           onError: setErrorMsg,
         },
         () => settingsRef.current
@@ -103,6 +131,36 @@ export function App() {
   useEffect(() => {
     void isModelCached(modelUrl).then(setIsCachedLocally);
   }, [modelUrl]);
+
+  // Fetch genuine OpenStreetMap road geometry when Virtual Drive mode or preset changes
+  useEffect(() => {
+    if (gpsMode !== 'virtual') return;
+    const preset = ROAD_PRESETS.find((p) => p.id === selectedPresetId) ?? ROAD_PRESETS[0];
+    const controller = new AbortController();
+    setIsLoadingRoute(true);
+    setErrorMsg(null);
+    setRoadContext(null);
+
+    void fetchPresetRoute(preset, controller.signal)
+      .then((loaded) => {
+        if (!controller.signal.aborted) {
+          setVirtualRoute(loaded);
+        }
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) {
+          setVirtualRoute(null);
+          setErrorMsg(err instanceof Error ? err.message : String(err));
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setIsLoadingRoute(false);
+        }
+      });
+
+    return () => controller.abort();
+  }, [gpsMode, selectedPresetId]);
 
   const initializeWorkerAndModel = useCallback(async () => {
     setErrorMsg(null);
@@ -130,11 +188,30 @@ export function App() {
 
   const stopPipeline = useCallback(() => {
     orchestrator.stop();
+    setVehicleState(null);
+    setRoadContext(null);
     setIsRunning(false);
   }, [orchestrator]);
 
   const startPipeline = useCallback(async () => {
     setErrorMsg(null);
+    if (gpsMode === 'virtual') {
+      if (!virtualRoute) {
+        setErrorMsg('Please wait for the OpenStreetMap road to finish loading.');
+        return;
+      }
+      try {
+        await orchestrator.startVirtual(virtualRoute, virtualSpeedKmh, (snap) => {
+          virtualMapRef.current?.updateMotion(snap);
+        });
+        setIsRunning(true);
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+        stopPipeline();
+      }
+      return;
+    }
+
     if (!orchestrator.isReady()) {
       await initializeWorkerAndModel();
     }
@@ -142,13 +219,40 @@ export function App() {
     if (!video || !orchestrator.isReady()) return; // load failed; error is already shown
 
     try {
-      await orchestrator.start(video, inputMode, videoFileUrl);
+      await orchestrator.start(video, inputMode, videoFileUrl, gpsMode);
       setIsRunning(true);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
       stopPipeline();
     }
-  }, [orchestrator, initializeWorkerAndModel, inputMode, videoFileUrl, stopPipeline]);
+  }, [
+    orchestrator,
+    initializeWorkerAndModel,
+    inputMode,
+    videoFileUrl,
+    gpsMode,
+    virtualRoute,
+    virtualSpeedKmh,
+    stopPipeline,
+  ]);
+
+  const handleSelectPreset = (presetId: string) => {
+    const preset = ROAD_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    if (isRunning) stopPipeline();
+    setSelectedPresetId(preset.id);
+    setVirtualSpeedKmh(preset.defaultSpeedKmh);
+  };
+
+  const handleVirtualSpeedChange = (kmh: number) => {
+    setVirtualSpeedKmh(kmh);
+    orchestrator.setVirtualSpeedKmh(kmh);
+  };
+
+  const handleGpsModeChange = (mode: GpsMode) => {
+    if (isRunning) stopPipeline();
+    setGpsMode(mode);
+  };
 
   const handleVideoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -177,7 +281,9 @@ export function App() {
 
   const fpsOk = (telemetry?.fps ?? 0) >= 10;
   const prepassOk = (telemetry?.prepassMs ?? 0) <= 2.5;
-
+  const speedKmh = vehicleState ? speedMpsToKmh(vehicleState.speedMps) : null;
+  const nextBend = roadContext?.nextBend ?? null;
+  const isSharpBend = nextBend !== null && nextBend.radiusM < 150;
   return (
     <div className="app-shell">
       <header className="hud-header">
@@ -204,32 +310,73 @@ export function App() {
           <span className={`pill ${visibilityResult?.band === 'low' ? 'warn' : 'neutral'}`}>
             Visibility: {visibilityResult?.band.toUpperCase() ?? 'UNKNOWN'}
           </span>
+          <span className="pill neutral">
+            Speed: {speedKmh !== null ? `${speedKmh.toFixed(0)} km/h` : '--'}
+          </span>
+          <span className="pill neutral">
+            Hdg: {vehicleState?.headingDeg != null ? `${Math.round(vehicleState.headingDeg)}°` : '--'}
+          </span>
+          <span
+            className={`pill ${
+              isSharpBend ? 'warn' : roadContext?.status === 'ok' ? 'ok' : 'neutral'
+            }`}
+          >
+            Bend:{' '}
+            {nextBend
+              ? `${nextBend.distanceM}m (R${nextBend.radiusM}m)`
+              : roadContext?.status === 'ok'
+                ? 'Straight'
+                : '--'}
+          </span>
         </div>
       </header>
 
       <main className="stage-grid">
         <section className="viewport-card">
-          <div className="video-wrapper">
-            <video ref={videoRef} playsInline muted className="video-feed" />
-            <canvas ref={overlayCanvasRef} className="overlay-canvas" />
+          {gpsMode === 'virtual' ? (
+            <VirtualDriveMap
+              ref={virtualMapRef}
+              route={virtualRoute}
+              isLoading={isLoadingRoute}
+              isRunning={isRunning}
+              speedKmh={virtualSpeedKmh}
+              roadContext={roadContext}
+              roadContextEnabled={roadContextEnabled}
+            />
+          ) : (
+            <div className="video-wrapper">
+              <video ref={videoRef} playsInline muted className="video-feed" />
+              <canvas ref={overlayCanvasRef} className="overlay-canvas" />
 
-            {showPrepassPreview && (
-              <div className="pip-preview">
-                <div className="pip-label">
-                  YOLO Input ({contrast.enabled ? 'WebGL Fog-Cut ON' : 'RAW'})
+              {showPrepassPreview && (
+                <div className="pip-preview">
+                  <div className="pip-label">
+                    YOLO Input ({contrast.enabled ? 'WebGL Fog-Cut ON' : 'RAW'})
+                  </div>
+                  <canvas ref={previewCanvasRef} className="pip-canvas" />
                 </div>
-                <canvas ref={previewCanvasRef} className="pip-canvas" />
-              </div>
-            )}
+              )}
 
-            <div className="hud-bottom-bar">
-              <span>Objects: {detections.length}</span>
-              <span>
-                Total Frame: {telemetry ? `${telemetry.totalMs.toFixed(1)} ms` : '--'}
-              </span>
-              <span>Dropped (Mailbox): {droppedFrames}</span>
+              <div className="hud-bottom-bar">
+                <span>Objects: {detections.length}</span>
+                <span>
+                  Total Frame: {telemetry ? `${telemetry.totalMs.toFixed(1)} ms` : '--'}
+                </span>
+                <span>Dropped (Mailbox): {droppedFrames}</span>
+                <span>
+                  GPS: {vehicleState ? `${vehicleState.source.toUpperCase()} ±${Math.round(vehicleState.accuracyM)}m` : gpsMode.toUpperCase()}
+                </span>
+                <span>
+                  Road API:{' '}
+                  {roadContext
+                    ? roadContext.status.toUpperCase()
+                    : roadContextEnabled
+                      ? 'WAIT'
+                      : 'OFF'}
+                </span>
+              </div>
             </div>
-          </div>
+          )}
         </section>
 
         <aside className="controls-card">
@@ -280,41 +427,135 @@ export function App() {
           </div>
 
           <div className="panel-section">
-            <h2>2. Video Input & Start</h2>
+            <h2>2. {gpsMode === 'virtual' ? 'Virtual Road & Speed' : 'Video Input & Start'}</h2>
+            <label className="field-label">Navigation / GPS Mode</label>
             <div className="row-gap">
-              <button
-                className={`btn ${inputMode === 'camera' ? 'primary' : 'ghost'}`}
-                onClick={() => setInputMode('camera')}
-                disabled={isRunning}
-              >
-                Rear Camera
-              </button>
-              <label className={`btn ${inputMode === 'video' ? 'primary' : 'ghost'}`}>
-                Upload Fog Clip
-                <input
-                  type="file"
-                  accept="video/*"
-                  onChange={handleVideoUpload}
-                  hidden
-                  disabled={isRunning}
-                />
-              </label>
-            </div>
-            <div className="row-gap">
-              {!isRunning ? (
+              {(['gps', 'virtual', 'off'] as const).map((mode) => (
                 <button
-                  className="btn start"
-                  onClick={startPipeline}
-                  disabled={isInitializing}
+                  key={mode}
+                  className={`btn ${gpsMode === mode ? 'primary' : 'ghost'}`}
+                  onClick={() => handleGpsModeChange(mode)}
+                  disabled={isRunning}
                 >
-                  Start Detection
+                  {mode === 'gps' ? 'Live GPS' : mode === 'virtual' ? 'Virtual Road' : 'Off'}
                 </button>
-              ) : (
-                <button className="btn stop" onClick={stopPipeline}>
-                  Stop
-                </button>
-              )}
+              ))}
             </div>
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={roadContextEnabled}
+                onChange={(e) => {
+                  setRoadContextEnabled(e.target.checked);
+                  if (!e.target.checked) setRoadContext(null);
+                }}
+              />
+              Enable AWS Road Geometry (Bends Ahead)
+            </label>
+
+            {gpsMode === 'virtual' ? (
+              <>
+                <label className="field-label">Choose Famous Indian Road (OpenStreetMap)</label>
+                <div className="preset-list">
+                  {ROAD_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className={`preset-card ${selectedPresetId === preset.id ? 'active' : ''}`}
+                      onClick={() => handleSelectPreset(preset.id)}
+                      disabled={isRunning}
+                    >
+                      <div className="preset-title-row">
+                        <span className="preset-name">{preset.name}</span>
+                        <span className={`preset-tag ${preset.category}`}>
+                          {preset.categoryLabel}
+                        </span>
+                      </div>
+                      <span className="preset-sub">
+                        {preset.location} — {preset.description}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+
+                <label className="slider-row">
+                  <span>Virtual Speed ({virtualSpeedKmh} km/h)</span>
+                  <input
+                    type="range"
+                    min="20"
+                    max="120"
+                    step="5"
+                    value={virtualSpeedKmh}
+                    onChange={(e) => handleVirtualSpeedChange(parseInt(e.target.value, 10))}
+                  />
+                </label>
+                <div className="speed-chips">
+                  {[30, 50, 70, 90, 110].map((spd) => (
+                    <button
+                      key={spd}
+                      type="button"
+                      className={`speed-chip ${virtualSpeedKmh === spd ? 'active' : ''}`}
+                      onClick={() => handleVirtualSpeedChange(spd)}
+                    >
+                      {spd}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="row-gap">
+                  {!isRunning ? (
+                    <button
+                      className="btn start"
+                      onClick={startPipeline}
+                      disabled={isLoadingRoute || !virtualRoute}
+                    >
+                      {isLoadingRoute ? 'Loading OSM Road...' : 'Start Virtual Drive'}
+                    </button>
+                  ) : (
+                    <button className="btn stop" onClick={stopPipeline}>
+                      Stop Drive
+                    </button>
+                  )}
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="row-gap">
+                  <button
+                    className={`btn ${inputMode === 'camera' ? 'primary' : 'ghost'}`}
+                    onClick={() => setInputMode('camera')}
+                    disabled={isRunning}
+                  >
+                    Rear Camera
+                  </button>
+                  <label className={`btn ${inputMode === 'video' ? 'primary' : 'ghost'}`}>
+                    Upload Fog Clip
+                    <input
+                      type="file"
+                      accept="video/*"
+                      onChange={handleVideoUpload}
+                      hidden
+                      disabled={isRunning}
+                    />
+                  </label>
+                </div>
+                <div className="row-gap">
+                  {!isRunning ? (
+                    <button
+                      className="btn start"
+                      onClick={startPipeline}
+                      disabled={isInitializing}
+                    >
+                      Start Detection
+                    </button>
+                  ) : (
+                    <button className="btn stop" onClick={stopPipeline}>
+                      Stop
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
           </div>
 
           <div className="panel-section">
