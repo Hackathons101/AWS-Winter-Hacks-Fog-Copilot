@@ -29,7 +29,7 @@ import {
   type InputSourceMode,
   type RuntimeSettings,
 } from '../pipeline/orchestrator';
-import type { DetectionBox, WorkerTelemetry } from '../workers/messages';
+import type { WorkerTelemetry } from '../workers/messages';
 import type { RoadContext, VehicleState } from '@fog/contracts';
 import { speedMpsToKmh } from '@fog/core';
 import {
