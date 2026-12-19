@@ -190,6 +190,12 @@ export function App() {
     orchestrator.stop();
     setVehicleState(null);
     setRoadContext(null);
+    // Clear stale detection state so the HUD doesn't show the last run's results
+    setDetections([]);
+    setVisibilityResult(null);
+    setDroppedFrames(0);
+    const overlay = overlayCanvasRef.current;
+    overlay?.getContext('2d')?.clearRect(0, 0, overlay.width, overlay.height);
     setIsRunning(false);
   }, [orchestrator]);
 
