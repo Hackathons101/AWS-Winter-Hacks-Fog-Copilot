@@ -323,13 +323,26 @@ export class Orchestrator {
     this.dispatcher.start();
   }
 
-  /** Starts continuous virtual driving along a fetched OpenStreetMap route (no camera/YOLO required). */
+  /**
+   * Starts continuous virtual driving along a fetched OpenStreetMap route,
+   * optionally running camera/video + YOLO object detection in parallel side by side.
+   */
   public async startVirtual(
     route: LoadedRoute,
     speedKmh: number,
-    onMotion?: (snap: VirtualMotionSnapshot) => void
+    onMotion?: (snap: VirtualMotionSnapshot) => void,
+    videoOptions?: {
+      video: HTMLVideoElement;
+      mode: InputSourceMode;
+      videoFileUrl: string | null;
+    }
   ): Promise<void> {
     this.stop();
+
+    if ('wakeLock' in navigator) {
+      this.wakeLock = await navigator.wakeLock.request('screen').catch(() => null);
+    }
+
     const source = new VirtualDriveSource(route, speedKmh, onMotion);
     this.virtualSource = source;
     this.gpsSource = source;
@@ -345,6 +358,32 @@ export class Orchestrator {
         });
       }
     });
+
+    // Run video + YOLO detection side by side (non-fatal if video/model isn't ready)
+    if (videoOptions) {
+      try {
+        await this.cameraSource.start(
+          videoOptions.video,
+          videoOptions.mode,
+          videoOptions.videoFileUrl
+        );
+        if (this.ready && this.worker) {
+          this.dispatcher = new FrameDispatcher({
+            video: videoOptions.video,
+            worker: this.worker,
+            getContrast: () => this.getSettings().contrast,
+            getThresholds: () => {
+              const s = this.getSettings();
+              return { conf: s.confThreshold, iou: s.iouThreshold };
+            },
+            getReturnPreview: () => this.getSettings().returnPreview,
+          });
+          this.dispatcher.start();
+        }
+      } catch (err) {
+        this.events.onError(err instanceof Error ? err.message : String(err));
+      }
+    }
   }
 
   public setVirtualSpeedKmh(kmh: number): void {

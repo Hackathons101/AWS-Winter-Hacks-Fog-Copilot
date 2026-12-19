@@ -1,8 +1,10 @@
-export type InputSourceMode = 'camera' | 'video';
+import { DEMO_FOG_VIDEO_URL } from '../config/store';
+
+export type InputSourceMode = 'camera' | 'video' | 'demo';
 
 /**
- * Manages attaching either the rear camera stream or a local video clip
- * to an HTMLVideoElement and cleanly releasing tracks on stop.
+ * Manages attaching the rear camera stream, an uploaded local clip, or the
+ * built-in demo foggy clip to an HTMLVideoElement and cleanly releasing tracks.
  */
 export class CameraSource {
   private stream: MediaStream | null = null;
@@ -30,6 +32,21 @@ export class CameraSource {
       video.removeAttribute('src');
       video.load();
       video.srcObject = stream;
+      await video.play();
+    } else if (mode === 'demo') {
+      const url = DEMO_FOG_VIDEO_URL;
+      const check = await fetch(url, { method: 'HEAD' }).catch(() => null);
+      const contentType = check?.headers.get('content-type') ?? '';
+      if (!check || !check.ok || contentType.includes('text/html')) {
+        throw new Error(
+          `Demo fog clip not found (${url}). Place your video at app/public/videos/fog_demo.mp4 or set VITE_DEMO_VIDEO_URL.`
+        );
+      }
+      video.srcObject = null;
+      video.src = url;
+      video.crossOrigin = 'anonymous';
+      video.loop = true;
+      video.muted = true;
       await video.play();
     } else {
       if (!videoFileUrl) {
