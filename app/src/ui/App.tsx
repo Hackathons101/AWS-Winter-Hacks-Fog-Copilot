@@ -7,6 +7,7 @@ import {
 } from '../config/modelConfig';
 import {
   DEFAULT_CONF_THRESHOLD,
+  DEFAULT_ROAD_CONTEXT_ENABLED,
   DEFAULT_SHOW_PREPASS_PREVIEW,
   IOU_THRESHOLD,
 } from '../config/store';
@@ -18,10 +19,13 @@ import {
 import { drawDetections, drawPrepassPreview } from '../outputs/hud';
 import {
   Orchestrator,
+  type GpsMode,
   type InputSourceMode,
   type RuntimeSettings,
 } from '../pipeline/orchestrator';
 import type { DetectionBox, WorkerTelemetry } from '../workers/messages';
+import type { RoadContext, VehicleState } from '@fog/contracts';
+import { speedMpsToKmh } from '@fog/core';
 
 export function App() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -48,6 +52,12 @@ export function App() {
   const [telemetry, setTelemetry] = useState<WorkerTelemetry | null>(null);
   const [detections, setDetections] = useState<DetectionBox[]>([]);
   const [droppedFrames, setDroppedFrames] = useState(0);
+  const [gpsMode, setGpsMode] = useState<GpsMode>('gps');
+  const [vehicleState, setVehicleState] = useState<VehicleState | null>(null);
+  const [roadContextEnabled, setRoadContextEnabled] = useState(
+    DEFAULT_ROAD_CONTEXT_ENABLED
+  );
+  const [roadContext, setRoadContext] = useState<RoadContext | null>(null);
 
   // Latest settings, read by the orchestrator on every frame without restarting the loop
   const settingsRef = useRef<RuntimeSettings>({
@@ -55,12 +65,14 @@ export function App() {
     confThreshold,
     iouThreshold: IOU_THRESHOLD,
     returnPreview: showPrepassPreview,
+    roadContextEnabled,
   });
   settingsRef.current = {
     contrast,
     confThreshold,
     iouThreshold: IOU_THRESHOLD,
     returnPreview: showPrepassPreview,
+    roadContextEnabled,
   };
   const videoFileUrlRef = useRef<string | null>(null);
   videoFileUrlRef.current = videoFileUrl;
@@ -90,6 +102,8 @@ export function App() {
               drawPrepassPreview(previewCanvasRef.current, r.previewBitmap);
             }
           },
+          onVehicleState: setVehicleState,
+          onRoadContext: setRoadContext,
           onError: setErrorMsg,
         },
         () => settingsRef.current
@@ -127,6 +141,8 @@ export function App() {
 
   const stopPipeline = useCallback(() => {
     orchestrator.stop();
+    setVehicleState(null);
+    setRoadContext(null);
     setIsRunning(false);
   }, [orchestrator]);
 
@@ -139,13 +155,13 @@ export function App() {
     if (!video || !orchestrator.isReady()) return; // load failed; error is already shown
 
     try {
-      await orchestrator.start(video, inputMode, videoFileUrl);
+      await orchestrator.start(video, inputMode, videoFileUrl, gpsMode);
       setIsRunning(true);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
       stopPipeline();
     }
-  }, [orchestrator, initializeWorkerAndModel, inputMode, videoFileUrl, stopPipeline]);
+  }, [orchestrator, initializeWorkerAndModel, inputMode, videoFileUrl, gpsMode, stopPipeline]);
 
   const handleVideoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -174,7 +190,9 @@ export function App() {
 
   const fpsOk = (telemetry?.fps ?? 0) >= 10;
   const prepassOk = (telemetry?.prepassMs ?? 0) <= 2.5;
-
+  const speedKmh = vehicleState ? speedMpsToKmh(vehicleState.speedMps) : null;
+  const nextBend = roadContext?.nextBend ?? null;
+  const isSharpBend = nextBend !== null && nextBend.radiusM < 150;
   return (
     <div className="app-shell">
       <header className="hud-header">
@@ -196,6 +214,24 @@ export function App() {
           </span>
           <span className="pill neutral">
             EP: {telemetry?.executionProvider ?? '--'} / {telemetry?.prepassBackend ?? '--'}
+          </span>
+          <span className="pill neutral">
+            Speed: {speedKmh !== null ? `${speedKmh.toFixed(0)} km/h` : '--'}
+          </span>
+          <span className="pill neutral">
+            Hdg: {vehicleState?.headingDeg != null ? `${Math.round(vehicleState.headingDeg)}°` : '--'}
+          </span>
+          <span
+            className={`pill ${
+              isSharpBend ? 'warn' : roadContext?.status === 'ok' ? 'ok' : 'neutral'
+            }`}
+          >
+            Bend:{' '}
+            {nextBend
+              ? `${nextBend.distanceM}m (R${nextBend.radiusM}m)`
+              : roadContext?.status === 'ok'
+                ? 'Straight'
+                : '--'}
           </span>
         </div>
       </header>
@@ -221,6 +257,17 @@ export function App() {
                 Total Frame: {telemetry ? `${telemetry.totalMs.toFixed(1)} ms` : '--'}
               </span>
               <span>Dropped (Mailbox): {droppedFrames}</span>
+              <span>
+                GPS: {vehicleState ? `${vehicleState.source.toUpperCase()} ±${Math.round(vehicleState.accuracyM)}m` : gpsMode.toUpperCase()}
+              </span>
+              <span>
+                Road API:{' '}
+                {roadContext
+                  ? roadContext.status.toUpperCase()
+                  : roadContextEnabled
+                    ? 'WAIT'
+                    : 'OFF'}
+              </span>
             </div>
           </div>
         </section>
@@ -274,6 +321,30 @@ export function App() {
 
           <div className="panel-section">
             <h2>2. Video Input & Start</h2>
+            <label className="field-label">GPS Source</label>
+            <div className="row-gap">
+              {(['gps', 'replay', 'off'] as const).map((mode) => (
+                <button
+                  key={mode}
+                  className={`btn ${gpsMode === mode ? 'primary' : 'ghost'}`}
+                  onClick={() => setGpsMode(mode)}
+                  disabled={isRunning}
+                >
+                  {mode === 'gps' ? 'Live GPS' : mode === 'replay' ? 'Replay' : 'Off'}
+                </button>
+              ))}
+            </div>
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={roadContextEnabled}
+                onChange={(e) => {
+                  setRoadContextEnabled(e.target.checked);
+                  if (!e.target.checked) setRoadContext(null);
+                }}
+              />
+              Enable AWS Road Geometry (Bends Ahead)
+            </label>
             <div className="row-gap">
               <button
                 className={`btn ${inputMode === 'camera' ? 'primary' : 'ghost'}`}

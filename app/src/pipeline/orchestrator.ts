@@ -1,9 +1,13 @@
 import { MODEL_INPUT_SIZE, type ContrastSettings } from '../config/modelConfig';
+import type { GpsSource, RoadContext, VehicleState } from '@fog/contracts';
 import {
   loadModelWithCache,
   type LoadedModelResult,
   type ModelLoadProgress,
 } from '../inference/modelCache';
+import { CameraSource, type InputSourceMode } from '../inputs/cameraSource';
+import { BrowserGpsSource } from '../inputs/gpsSource';
+import { ReplayGpsSource } from '../inputs/replayGpsSource';
 import type {
   DetectionBox,
   WorkerInitRequest,
@@ -11,8 +15,11 @@ import type {
   WorkerTelemetry,
 } from '../workers/messages';
 import { FrameDispatcher } from './frameDispatcher';
+import { DEFAULT_ROAD_API_URL } from '../config/store';
+import { AwsRoadContextProvider } from '../inputs/roadContextProvider';
 
-export type InputSourceMode = 'camera' | 'video';
+export type { InputSourceMode };
+export type GpsMode = 'gps' | 'replay' | 'off';
 
 /** Read by the dispatcher on every frame, so changes apply without restarting the loop. */
 export interface RuntimeSettings {
@@ -20,6 +27,7 @@ export interface RuntimeSettings {
   confThreshold: number;
   iouThreshold: number;
   returnPreview: boolean;
+  roadContextEnabled: boolean;
 }
 
 export interface OrchestratorEvents {
@@ -33,7 +41,9 @@ export interface OrchestratorEvents {
     previewBitmap?: ImageBitmap;
     droppedFrames: number;
   }): void;
+  onVehicleState?(state: VehicleState): void;
   onError(message: string): void;
+  onRoadContext?(context: RoadContext): void;
 }
 
 export interface LoadModelOptions {
@@ -44,9 +54,10 @@ export interface LoadModelOptions {
 export class Orchestrator {
   private worker: Worker | null = null;
   private dispatcher: FrameDispatcher | null = null;
-  private stream: MediaStream | null = null;
+  private readonly cameraSource = new CameraSource();
+  private gpsSource: GpsSource | null = null;
+  private latestVehicle: VehicleState | null = null;
   private wakeLock: WakeLockSentinel | null = null;
-  private video: HTMLVideoElement | null = null;
   private ready = false;
 
   constructor(
@@ -56,6 +67,10 @@ export class Orchestrator {
 
   public isReady(): boolean {
     return this.ready;
+  }
+
+  public getVehicleState(): VehicleState | null {
+    return this.latestVehicle;
   }
 
   /** Spawns the worker, loads weights (cache first), then initialises ONNX in the worker. */
@@ -117,45 +132,46 @@ export class Orchestrator {
     });
   }
 
-  /** Opens the camera or video file and starts the latest-frame dispatcher. */
+    /** Opens camera/video, starts optional GPS/replay, and starts frame dispatch. */
   public async start(
     video: HTMLVideoElement,
     mode: InputSourceMode,
-    videoFileUrl: string | null
+    videoFileUrl: string | null,
+    gpsMode: GpsMode = 'gps'
   ): Promise<void> {
     if (!this.ready || !this.worker) {
       throw new Error('Model is not loaded yet.');
     }
-    this.video = video;
 
-    if (mode === 'camera') {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: {
-          facingMode: { ideal: 'environment' },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-          frameRate: { ideal: 30, min: 15 },
-        },
-      });
-      this.stream = stream;
-      video.removeAttribute('src');
-      video.load();
-      video.srcObject = stream;
-      await video.play();
-    } else {
-      if (!videoFileUrl) {
-        throw new Error('Please select a foggy dashcam MP4/WebM video file first.');
-      }
-      video.srcObject = null;
-      video.src = videoFileUrl;
-      video.loop = true;
-      video.muted = true;
-      await video.play();
-    }
+    await this.cameraSource.start(video, mode, videoFileUrl);
 
     if ('wakeLock' in navigator) {
       this.wakeLock = await navigator.wakeLock.request('screen').catch(() => null);
+    }
+
+    if (gpsMode !== 'off') {
+      const source: GpsSource =
+        gpsMode === 'replay'
+          ? new ReplayGpsSource()
+          : new BrowserGpsSource((msg) => this.events.onError(msg));
+      this.gpsSource = source;
+      try {
+        await source.start((state) => {
+          this.latestVehicle = state;
+          this.events.onVehicleState?.(state);
+          if (this.getSettings().roadContextEnabled) {
+            void this.roadProvider.get(state).then((ctx) => {
+              if (this.gpsSource === source) {
+                this.latestRoad = ctx;
+                this.events.onRoadContext?.(ctx);
+              }
+            });
+          }
+        });
+      } catch (err) {
+        // Non-fatal: keep vision pipeline running even if GPS is unavailable.
+        this.events.onError(err instanceof Error ? err.message : String(err));
+      }
     }
 
     this.dispatcher = new FrameDispatcher({
@@ -170,19 +186,24 @@ export class Orchestrator {
     });
     this.dispatcher.start();
   }
+  private readonly roadProvider = new AwsRoadContextProvider(DEFAULT_ROAD_API_URL);
+  private latestRoad: RoadContext | null = null;
+  public getRoadContext(): RoadContext | null {
+    return this.latestRoad;
+  }
 
   public stop(): void {
     this.dispatcher?.stop();
     this.dispatcher = null;
-    this.stream?.getTracks().forEach((t) => t.stop());
-    this.stream = null;
+    this.gpsSource?.stop();
+    this.gpsSource = null;
+    this.latestVehicle = null;
+    this.cameraSource.stop();
+    this.roadProvider.reset();
+    this.latestRoad = null;
     if (this.wakeLock) {
       void this.wakeLock.release().catch(() => undefined);
       this.wakeLock = null;
-    }
-    if (this.video) {
-      this.video.pause();
-      this.video.srcObject = null;
     }
   }
 
