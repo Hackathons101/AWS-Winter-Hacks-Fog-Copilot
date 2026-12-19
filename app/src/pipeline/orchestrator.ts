@@ -90,6 +90,7 @@ export class Orchestrator {
   private startedAt = 0;
   private detectionSeq = 0;
   private riskTimer: number | null = null;
+  private visionActive = false; // camera/video + detection running
 
   constructor(
     private readonly events: OrchestratorEvents,
@@ -124,11 +125,14 @@ export class Orchestrator {
 
         const detections = toDetections(msg.detections);
         const nowT = performance.now();
-        this.tracker.update(
-          { frameId: ++this.detectionSeq, t: nowT, detections, inferMs: msg.telemetry.inferMs },
-          this.latestVehicle
-        );
-        this.lastDetectionT = nowT;
+        // Ignore late results that arrive after stop()
+        if (this.visionActive) {
+          this.tracker.update(
+            { frameId: ++this.detectionSeq, t: nowT, detections, inferMs: msg.telemetry.inferMs },
+            this.latestVehicle
+          );
+          this.lastDetectionT = nowT;
+        }
 
         this.events.onDetectionResult({
           detections,
@@ -320,21 +324,8 @@ export class Orchestrator {
       }
     }
 
-    if (!this.dispatcher) {
-      this.dispatcher = new FrameDispatcher({
-        video,
-        detectionWorker: this.detectionWorker,
-        visibilityWorker: this.visibilityWorker,
-        onError: this.events.onError,
-        getContrast: () => this.getSettings().contrast,
-        getThresholds: () => {
-          const s = this.getSettings();
-          return { conf: s.confThreshold, iou: s.iouThreshold };
-        },
-        getReturnPreview: () => this.getSettings().returnPreview,
-      });
-    }
-    this.dispatcher.start();
+    this.ensureDispatcher(video).start();
+    this.visionActive = true;
     this.startRiskLoop();
   }
 
@@ -377,27 +368,23 @@ export class Orchestrator {
 
     // Run video + YOLO detection side by side (non-fatal if video/model isn't ready)
     if (videoOptions) {
-      try {
-        await this.cameraSource.start(
-          videoOptions.video,
-          videoOptions.mode,
-          videoOptions.videoFileUrl
+      if (!this.ready || !this.detectionWorker || !this.visibilityWorker) {
+        this.events.onError(
+          'Model is not loaded, so detection is off. Load the model and start again.'
         );
-        if (this.ready && this.worker) {
-          this.dispatcher = new FrameDispatcher({
-            video: videoOptions.video,
-            worker: this.worker,
-            getContrast: () => this.getSettings().contrast,
-            getThresholds: () => {
-              const s = this.getSettings();
-              return { conf: s.confThreshold, iou: s.iouThreshold };
-            },
-            getReturnPreview: () => this.getSettings().returnPreview,
-          });
-          this.dispatcher.start();
+      } else {
+        try {
+          await this.cameraSource.start(
+            videoOptions.video,
+            videoOptions.mode,
+            videoOptions.videoFileUrl
+          );
+          this.startedAt = performance.now();
+          this.ensureDispatcher(videoOptions.video).start();
+          this.visionActive = true;
+        } catch (err) {
+          this.events.onError(err instanceof Error ? err.message : String(err));
         }
-      } catch (err) {
-        this.events.onError(err instanceof Error ? err.message : String(err));
       }
     }
     this.startRiskLoop();
@@ -410,6 +397,28 @@ export class Orchestrator {
   private latestRoad: RoadContext | null = null;
   public getRoadContext(): RoadContext | null {
     return this.latestRoad;
+  }
+
+  /** Single place that builds the FrameDispatcher, shared by start() and startVirtual(). */
+  private ensureDispatcher(video: HTMLVideoElement): FrameDispatcher {
+    if (!this.detectionWorker || !this.visibilityWorker) {
+      throw new Error('Model is not loaded yet.');
+    }
+    if (!this.dispatcher) {
+      this.dispatcher = new FrameDispatcher({
+        video,
+        detectionWorker: this.detectionWorker,
+        visibilityWorker: this.visibilityWorker,
+        onError: this.events.onError,
+        getContrast: () => this.getSettings().contrast,
+        getThresholds: () => {
+          const s = this.getSettings();
+          return { conf: s.confThreshold, iou: s.iouThreshold };
+        },
+        getReturnPreview: () => this.getSettings().returnPreview,
+      });
+    }
+    return this.dispatcher;
   }
 
   private startRiskLoop(): void {
@@ -440,9 +449,9 @@ export class Orchestrator {
       road: this.latestRoad ?? { t: now, status: 'unavailable', nextBend: null },
       cfg: DEFAULT_RISK_CONFIG,
       now,
-      // Virtual drive has no camera, so never report a sensor failure there.
-      // Before the first detection, count from when the pipeline started.
-      lastDetectionTime: this.virtualSource ? now : (this.lastDetectionT ?? this.startedAt),
+      // No camera running (virtual drive without video): never report a sensor failure.
+      // Otherwise count from pipeline start until the first detection arrives.
+      lastDetectionTime: this.visionActive ? (this.lastDetectionT ?? this.startedAt) : now,
     });
     // The arbiter decides whether this assessment becomes an alert.
     const alert = this.arbiter?.push(assessment);
@@ -451,6 +460,7 @@ export class Orchestrator {
 
   public stop(): void {
     this.stopRiskLoop();
+    this.visionActive = false;
     this.tracker.reset();
     this.latestVis = null;
     this.lastDetectionT = null;
