@@ -305,3 +305,357 @@ body {
   font-size: 0.8rem;
   word-break: break-word;
 }
+
+/* Virtual Drive — Google Maps-style Navigation UI */
+.virtual-map-shell {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 440px;
+  max-height: 75dvh;
+  background: #0b1220;
+  overflow: hidden;
+}
+
+.virtual-map-canvas {
+  width: 100%;
+  height: 100%;
+  min-height: 440px;
+  background: #0b1220;
+}
+
+.virtual-dark-tiles {
+  filter: invert(0.92) hue-rotate(192deg) brightness(0.9) contrast(1.08) saturate(0.85);
+}
+
+.nav-banner {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 600;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  max-width: min(320px, 68%);
+  color: #fff;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(8px);
+}
+
+.nav-banner.straight {
+  background: rgba(21, 128, 61, 0.94);
+}
+
+.nav-banner.moderate {
+  background: rgba(180, 83, 9, 0.95);
+}
+
+.nav-banner.sharp {
+  background: rgba(185, 28, 28, 0.95);
+}
+
+.nav-banner-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+}
+
+.nav-banner-title {
+  font-size: 0.95rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.nav-banner-sub {
+  font-size: 0.72rem;
+  opacity: 0.9;
+  margin-top: 2px;
+}
+
+.nav-route-card {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 600;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  text-align: right;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+  backdrop-filter: blur(8px);
+  max-width: 260px;
+}
+
+.nav-route-name {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.nav-route-meta {
+  font-size: 0.7rem;
+  color: #94a3b8;
+  margin-top: 2px;
+}
+
+.nav-bottom-left {
+  position: absolute;
+  bottom: 24px;
+  left: 12px;
+  z-index: 600;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.nav-speed-badge {
+  width: 68px;
+  height: 68px;
+  border-radius: 999px;
+  background: rgba(7, 11, 18, 0.92);
+  border: 3px solid #38bdf8;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+}
+
+.nav-speed-val {
+  font-size: 1.45rem;
+  font-weight: 800;
+  line-height: 1;
+  color: #f8fafc;
+}
+
+.nav-speed-unit {
+  font-size: 0.62rem;
+  color: #94a3b8;
+  margin-top: 2px;
+  font-weight: 600;
+}
+
+.nav-meta-pills {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nav-mini-pill {
+  padding: 4px 8px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: #e2e8f0;
+  white-space: nowrap;
+}
+
+.nav-mini-pill.ok {
+  border-color: rgba(74, 222, 128, 0.6);
+  color: #4ade80;
+}
+
+.nav-mini-pill.warn {
+  border-color: rgba(251, 191, 36, 0.6);
+  color: #fbbf24;
+}
+
+.nav-recenter-btn {
+  position: absolute;
+  bottom: 92px;
+  right: 12px;
+  z-index: 600;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid #38bdf8;
+  background: rgba(15, 23, 42, 0.94);
+  color: #38bdf8;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+
+.nav-arrow-icon,
+.bend-pin-icon {
+  background: transparent;
+  border: none;
+}
+
+.nav-arrow-wrap {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.nav-arrow-pulse {
+  position: absolute;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.28);
+  animation: navPulse 1.8s ease-out infinite;
+}
+
+.nav-arrow-svg {
+  position: relative;
+  transform-origin: center center;
+  will-change: transform;
+}
+
+@keyframes navPulse {
+  0% {
+    transform: scale(0.75);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+}
+
+.bend-pin {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bend-pin-ring {
+  position: absolute;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  animation: navPulse 1.4s ease-out infinite;
+}
+
+.bend-pin-dot {
+  position: relative;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  border: 2.5px solid #fff;
+}
+
+.bend-pin.sharp .bend-pin-ring {
+  background: rgba(239, 68, 68, 0.45);
+}
+
+.bend-pin.sharp .bend-pin-dot {
+  background: #ef4444;
+}
+
+.bend-pin.moderate .bend-pin-ring {
+  background: rgba(245, 158, 11, 0.4);
+}
+
+.bend-pin.moderate .bend-pin-dot {
+  background: #f59e0b;
+}
+
+.preset-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.preset-card {
+  text-align: left;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: #0b1220;
+  color: var(--text);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.preset-card:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.preset-card.active {
+  border-color: #38bdf8;
+  background: rgba(2, 132, 199, 0.22);
+}
+
+.preset-title-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.preset-name {
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.preset-tag {
+  font-size: 0.64rem;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.preset-tag.hairpin,
+.preset-tag.mountain {
+  background: rgba(239, 68, 68, 0.2);
+  color: #fca5a5;
+}
+
+.preset-tag.highway {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fcd34d;
+}
+
+.preset-tag.straight {
+  background: rgba(34, 197, 94, 0.2);
+  color: #86efac;
+}
+
+.preset-sub {
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.speed-chips {
+  display: flex;
+  gap: 6px;
+}
+
+.speed-chip {
+  flex: 1;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: #0b1220;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.speed-chip.active {
+  border-color: #38bdf8;
+  color: #38bdf8;
+  background: rgba(2, 132, 199, 0.16);
+}

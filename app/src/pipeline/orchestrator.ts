@@ -7,7 +7,11 @@ import {
 } from '../inference/modelCache';
 import { CameraSource, type InputSourceMode } from '../inputs/cameraSource';
 import { BrowserGpsSource } from '../inputs/gpsSource';
-import { ReplayGpsSource } from '../inputs/replayGpsSource';
+import type { LoadedRoute } from '../inputs/roadPresets';
+import {
+  VirtualDriveSource,
+  type VirtualMotionSnapshot,
+} from '../inputs/virtualDriveSource';
 import type {
   DetectionBox,
   WorkerInitRequest,
@@ -19,7 +23,7 @@ import { DEFAULT_ROAD_API_URL } from '../config/store';
 import { AwsRoadContextProvider } from '../inputs/roadContextProvider';
 
 export type { InputSourceMode };
-export type GpsMode = 'gps' | 'replay' | 'off';
+export type GpsMode = 'gps' | 'virtual' | 'off';
 
 /** Read by the dispatcher on every frame, so changes apply without restarting the loop. */
 export interface RuntimeSettings {
@@ -56,6 +60,7 @@ export class Orchestrator {
   private dispatcher: FrameDispatcher | null = null;
   private readonly cameraSource = new CameraSource();
   private gpsSource: GpsSource | null = null;
+  private virtualSource: VirtualDriveSource | null = null;
   private latestVehicle: VehicleState | null = null;
   private wakeLock: WakeLockSentinel | null = null;
   private ready = false;
@@ -132,7 +137,7 @@ export class Orchestrator {
     });
   }
 
-    /** Opens camera/video, starts optional GPS/replay, and starts frame dispatch. */
+  /** Opens camera/video, starts optional live GPS, and starts frame dispatch. */
   public async start(
     video: HTMLVideoElement,
     mode: InputSourceMode,
@@ -149,11 +154,10 @@ export class Orchestrator {
       this.wakeLock = await navigator.wakeLock.request('screen').catch(() => null);
     }
 
-    if (gpsMode !== 'off') {
-      const source: GpsSource =
-        gpsMode === 'replay'
-          ? new ReplayGpsSource()
-          : new BrowserGpsSource((msg) => this.events.onError(msg));
+    if (gpsMode === 'gps') {
+      const source: GpsSource = new BrowserGpsSource((msg) =>
+        this.events.onError(msg)
+      );
       this.gpsSource = source;
       try {
         await source.start((state) => {
@@ -186,6 +190,34 @@ export class Orchestrator {
     });
     this.dispatcher.start();
   }
+
+  /** Starts continuous virtual driving along a fetched OpenStreetMap route (no camera/YOLO required). */
+  public async startVirtual(
+    route: LoadedRoute,
+    speedKmh: number,
+    onMotion?: (snap: VirtualMotionSnapshot) => void
+  ): Promise<void> {
+    this.stop();
+    const source = new VirtualDriveSource(route, speedKmh, onMotion);
+    this.virtualSource = source;
+    this.gpsSource = source;
+    await source.start((state) => {
+      this.latestVehicle = state;
+      this.events.onVehicleState?.(state);
+      if (this.getSettings().roadContextEnabled) {
+        void this.roadProvider.get(state).then((ctx) => {
+          if (this.gpsSource === source) {
+            this.latestRoad = ctx;
+            this.events.onRoadContext?.(ctx);
+          }
+        });
+      }
+    });
+  }
+
+  public setVirtualSpeedKmh(kmh: number): void {
+    this.virtualSource?.setSpeedKmh(kmh);
+  }
   private readonly roadProvider = new AwsRoadContextProvider(DEFAULT_ROAD_API_URL);
   private latestRoad: RoadContext | null = null;
   public getRoadContext(): RoadContext | null {
@@ -197,6 +229,7 @@ export class Orchestrator {
     this.dispatcher = null;
     this.gpsSource?.stop();
     this.gpsSource = null;
+    this.virtualSource = null;
     this.latestVehicle = null;
     this.cameraSource.stop();
     this.roadProvider.reset();

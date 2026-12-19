@@ -2,7 +2,11 @@
 // Matches @fog/contracts RoadContextRequest -> RoadContextResponse
 
 const EARTH_RADIUS_M = 6_371_000;
-const OVERPASS_URL = 'https://overpass-api.de/api/interpreter';
+const OVERPASS_URLS = [
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+];
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const CACHE_MAX_ENTRIES = 200;
 
@@ -101,15 +105,17 @@ function findNextBendFromWays(ways, lat, lon, headingDeg, lookaheadM) {
     }
   }
 
-  if (!bestOrdered || bestOrdered.length < 3) return null;
+  if (!bestOrdered || bestOrdered.length < 3) return { nextBend: null, geometry: bestOrdered ?? [] };
 
   const samples = [{ point: bestOrdered[0], distM: 0 }];
   let totalDistM = 0;
   let lastSampleDistM = 0;
+  const geometry = [bestOrdered[0]];
   for (let i = 1; i < bestOrdered.length; i++) {
     const prev = bestOrdered[i - 1];
     const curr = bestOrdered[i];
     totalDistM += haversineDistanceM(prev.lat, prev.lon, curr.lat, curr.lon);
+    geometry.push(curr);
     if (totalDistM - lastSampleDistM >= sampleSpacingM) {
       samples.push({ point: curr, distM: totalDistM });
       lastSampleDistM = totalDistM;
@@ -125,12 +131,15 @@ function findNextBendFromWays(ways, lat, lon, headingDeg, lookaheadM) {
     );
     if (r <= maxBendRadiusM) {
       return {
-        distanceM: Math.round(samples[i].distM),
-        radiusM: Math.round(r),
+        nextBend: {
+          distanceM: Math.round(samples[i].distM),
+          radiusM: Math.round(r),
+        },
+        geometry,
       };
     }
   }
-  return null;
+  return { nextBend: null, geometry };
 }
 
 function jsonResponse(statusCode, body) {
@@ -157,38 +166,80 @@ async function fetchWaysFromOverpass(lat, lon, radiusM) {
 
   const query = `[out:json][timeout:4];way["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|motorway_link|trunk_link|primary_link|secondary_link)$"](around:${radiusM},${lat},${lon});out geom;`;
 
-  const res = await fetch(OVERPASS_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded',
-      'User-Agent': 'FogCopilot-RoadContext/0.1 (AWS Lambda)',
-    },
-    body: `data=${encodeURIComponent(query)}`,
-    signal: AbortSignal.timeout(4500),
+  let lastError = null;
+  for (const url of OVERPASS_URLS) {
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'User-Agent': 'FogCopilot-RoadContext/0.1 (AWS Lambda)',
+        },
+        body: `data=${encodeURIComponent(query)}`,
+        signal: AbortSignal.timeout(3500),
+      });
+
+      if (!res.ok) {
+        lastError = new Error(`${url} HTTP ${res.status}`);
+        continue;
+      }
+
+      const data = await res.json();
+      const ways = (data.elements ?? [])
+        .filter((el) => el.type === 'way' && Array.isArray(el.geometry))
+        .map((el) => el.geometry.map((p) => ({ lat: p.lat, lon: p.lon })));
+
+      if (wayCache.size >= CACHE_MAX_ENTRIES) {
+        const oldestKey = wayCache.keys().next().value;
+        wayCache.delete(oldestKey);
+      }
+      wayCache.set(key, { ts: Date.now(), ways });
+      return { ways, cacheHit: false };
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError ?? new Error('All Overpass endpoints failed');
+}
+
+async function fetchWaysFromOsrm(lat, lon, headingDeg, lookaheadM) {
+  // Project a destination point lookaheadM meters ahead along headingDeg
+  const angDist = lookaheadM / EARTH_RADIUS_M;
+  const brng = toRad(headingDeg);
+  const lat1 = toRad(lat);
+  const lon1 = toRad(lon);
+  const lat2 = Math.asin(
+    Math.sin(lat1) * Math.cos(angDist) +
+      Math.cos(lat1) * Math.sin(angDist) * Math.cos(brng)
+  );
+  const lon2 =
+    lon1 +
+    Math.atan2(
+      Math.sin(brng) * Math.sin(angDist) * Math.cos(lat1),
+      Math.cos(angDist) - Math.sin(lat1) * Math.sin(lat2)
+    );
+
+  const url =
+    `https://router.project-osrm.org/route/v1/driving/` +
+    `${lon},${lat};${toDeg(lon2)},${toDeg(lat2)}?overview=full&geometries=geojson`;
+  const res = await fetch(url, {
+    headers: { 'User-Agent': 'FogCopilot-RoadContext/0.1 (AWS Lambda)' },
+    signal: AbortSignal.timeout(3000),
   });
-
-  if (!res.ok) {
-    throw new Error(`Overpass HTTP ${res.status}`);
-  }
-
+  if (!res.ok) throw new Error(`OSRM HTTP ${res.status}`);
   const data = await res.json();
-  const ways = (data.elements ?? [])
-    .filter((el) => el.type === 'way' && Array.isArray(el.geometry))
-    .map((el) => el.geometry.map((p) => ({ lat: p.lat, lon: p.lon })));
-
-  if (wayCache.size >= CACHE_MAX_ENTRIES) {
-    const oldestKey = wayCache.keys().next().value;
-    wayCache.delete(oldestKey);
+  const coords = data.routes?.[0]?.geometry?.coordinates;
+  if (!Array.isArray(coords) || coords.length < 3) {
+    throw new Error('OSRM returned insufficient geometry');
   }
-  wayCache.set(key, { ts: Date.now(), ways });
-  return { ways, cacheHit: false };
+  return [coords.map(([cLon, cLat]) => ({ lat: cLat, lon: cLon }))];
 }
 
 export async function handler(event) {
   const t0 = Date.now();
   try {
     const body = parseBody(event);
-    const { lat, lon, headingDeg, lookaheadM = 400 } = body;
+    const { lat, lon, headingDeg, lookaheadM = 400, includeGeometry = false } = body;
 
     if (
       typeof lat !== 'number' || !Number.isFinite(lat) || lat < -90 || lat > 90 ||
@@ -199,22 +250,37 @@ export async function handler(event) {
       return jsonResponse(400, { error: 'Invalid lat/lon/headingDeg/lookaheadM' });
     }
 
-    const { ways, cacheHit } = await fetchWaysFromOverpass(lat, lon, lookaheadM);
-    const nextBend = findNextBendFromWays(ways, lat, lon, headingDeg, lookaheadM);
+    let ways;
+    let source;
+    try {
+      const overpass = await fetchWaysFromOverpass(lat, lon, lookaheadM);
+      ways = overpass.ways;
+      source = overpass.cacheHit ? 'osm-overpass-cache' : 'osm-overpass';
+    } catch {
+      ways = await fetchWaysFromOsrm(lat, lon, headingDeg, lookaheadM);
+      source = 'osm-osrm';
+    }
+
+    const { nextBend, geometry } = findNextBendFromWays(ways, lat, lon, headingDeg, lookaheadM);
     const latencyMs = Date.now() - t0;
 
     console.log(JSON.stringify({
       msg: 'road_context_ok',
       latencyMs,
-      cacheHit,
+      source,
       waysCount: ways.length,
       hasBend: Boolean(nextBend),
     }));
 
-    return jsonResponse(200, {
+    const payload = {
       nextBend,
-      source: cacheHit ? 'osm-overpass-cache' : 'osm-overpass',
-    });
+      source,
+    };
+    if (includeGeometry) {
+      payload.geometry = geometry;
+    }
+
+    return jsonResponse(200, payload);
   } catch (err) {
     console.error(JSON.stringify({
       msg: 'road_context_error',
