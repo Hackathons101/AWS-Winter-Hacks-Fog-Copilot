@@ -16,7 +16,8 @@ param(
   [string]$ModelKey = "models/yolo11n_320.onnx",
   [string]$LocalModelFile = "app/public/models/yolo11n_320.onnx",
   [switch]$UploadModel,
-  [switch]$SkipS3Config
+  [switch]$SkipS3Config,
+  [string]$RoadApiUrl = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -118,9 +119,16 @@ if (-not $appExists) {
   aws amplifygen3 create --name $AppName --region $Region --yes
 }
 aws amplifygen3 var set VITE_MODEL_URL $ModelUrl -e preview --app $AppName --region $Region
+if (-not [string]::IsNullOrWhiteSpace($RoadApiUrl)) {
+  aws amplifygen3 var set VITE_ROAD_API_URL $RoadApiUrl -e preview --app $AppName --region $Region
+}
 
 Write-Host "6. Running local production build check..." -ForegroundColor Cyan
-[System.IO.File]::WriteAllText((Join-Path (Get-Location) ".env.production"), "VITE_MODEL_URL=$ModelUrl`n")
+$envContent = "VITE_MODEL_URL=$ModelUrl`n"
+if (-not [string]::IsNullOrWhiteSpace($RoadApiUrl)) {
+  $envContent += "VITE_ROAD_API_URL=$RoadApiUrl`n"
+}
+[System.IO.File]::WriteAllText((Join-Path (Get-Location) ".env.production"), $envContent)
 pnpm build
 if ($LASTEXITCODE -ne 0) { Write-Error "Local build failed." }
 
