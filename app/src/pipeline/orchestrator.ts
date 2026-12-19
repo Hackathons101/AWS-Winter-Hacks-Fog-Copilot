@@ -260,25 +260,6 @@ export class Orchestrator {
         console.warn('Screen wake lock request failed:', error);
       }
     } else {
-      if (!videoFileUrl) {
-        throw new Error('Please select a foggy dashcam MP4/WebM video file first.');
-      }
-      video.srcObject = null;
-      video.src = videoFileUrl;
-      video.loop = true;
-      video.muted = true;
-      await video.play();
-    }
-
-    if ('wakeLock' in navigator) {
-      try {
-        this.wakeLock = await navigator.wakeLock.request('screen');
-        console.info('Screen wake lock acquired.');
-      } catch (error) {
-        this.wakeLock = null;
-        console.warn('Screen wake lock request failed:', error);
-      }
-    } else {
       console.warn('Screen Wake Lock API is not supported by this browser.');
     }
 

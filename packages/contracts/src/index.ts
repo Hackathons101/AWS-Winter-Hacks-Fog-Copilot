@@ -9,3 +9,4 @@ export * from './hud';
 export * from './telemetry';
 export * from './config';
 export * from './api';
+export * from './tracker';
