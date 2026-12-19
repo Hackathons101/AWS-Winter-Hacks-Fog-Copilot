@@ -200,10 +200,21 @@ export function App() {
         setErrorMsg('Please wait for the OpenStreetMap road to finish loading.');
         return;
       }
+      if (!orchestrator.isReady()) {
+        await initializeWorkerAndModel();
+      }
+      const video = videoRef.current;
       try {
-        await orchestrator.startVirtual(virtualRoute, virtualSpeedKmh, (snap) => {
-          virtualMapRef.current?.updateMotion(snap);
-        });
+        await orchestrator.startVirtual(
+          virtualRoute,
+          virtualSpeedKmh,
+          (snap) => {
+            virtualMapRef.current?.updateMotion(snap);
+          },
+          video
+            ? { video, mode: inputMode, videoFileUrl }
+            : undefined
+        );
         setIsRunning(true);
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -332,18 +343,8 @@ export function App() {
       </header>
 
       <main className="stage-grid">
-        <section className="viewport-card">
-          {gpsMode === 'virtual' ? (
-            <VirtualDriveMap
-              ref={virtualMapRef}
-              route={virtualRoute}
-              isLoading={isLoadingRoute}
-              isRunning={isRunning}
-              speedKmh={virtualSpeedKmh}
-              roadContext={roadContext}
-              roadContextEnabled={roadContextEnabled}
-            />
-          ) : (
+        <section className={`viewport-card ${gpsMode === 'virtual' ? 'split-mode' : ''}`}>
+          <div className={gpsMode === 'virtual' ? 'split-stage' : 'single-stage'}>
             <div className="video-wrapper">
               <video ref={videoRef} playsInline muted className="video-feed" />
               <canvas ref={overlayCanvasRef} className="overlay-canvas" />
@@ -360,14 +361,14 @@ export function App() {
               <div className="hud-bottom-bar">
                 <span>Objects: {detections.length}</span>
                 <span>
-                  Total Frame: {telemetry ? `${telemetry.totalMs.toFixed(1)} ms` : '--'}
+                  Total: {telemetry ? `${telemetry.totalMs.toFixed(1)} ms` : '--'}
                 </span>
-                <span>Dropped (Mailbox): {droppedFrames}</span>
+                <span>Drop: {droppedFrames}</span>
                 <span>
                   GPS: {vehicleState ? `${vehicleState.source.toUpperCase()} ±${Math.round(vehicleState.accuracyM)}m` : gpsMode.toUpperCase()}
                 </span>
                 <span>
-                  Road API:{' '}
+                  Road:{' '}
                   {roadContext
                     ? roadContext.status.toUpperCase()
                     : roadContextEnabled
@@ -376,7 +377,19 @@ export function App() {
                 </span>
               </div>
             </div>
-          )}
+
+            {gpsMode === 'virtual' && (
+              <VirtualDriveMap
+                ref={virtualMapRef}
+                route={virtualRoute}
+                isLoading={isLoadingRoute}
+                isRunning={isRunning}
+                speedKmh={virtualSpeedKmh}
+                roadContext={roadContext}
+                roadContextEnabled={roadContextEnabled}
+              />
+            )}
+          </div>
         </section>
 
         <aside className="controls-card">
@@ -453,7 +466,42 @@ export function App() {
               Enable AWS Road Geometry (Bends Ahead)
             </label>
 
-            {gpsMode === 'virtual' ? (
+            <label className="field-label">Video Frame Source</label>
+            <div className="row-gap">
+              <button
+                className={`btn ${inputMode === 'camera' ? 'primary' : 'ghost'}`}
+                onClick={() => setInputMode('camera')}
+                disabled={isRunning}
+              >
+                Rear Camera
+              </button>
+              <label className={`btn ${inputMode === 'video' ? 'primary' : 'ghost'}`}>
+                Upload Clip
+                <input
+                  type="file"
+                  accept="video/*"
+                  onChange={handleVideoUpload}
+                  hidden
+                  disabled={isRunning}
+                />
+              </label>
+              <button
+                className={`btn ${inputMode === 'demo' ? 'primary' : 'ghost'}`}
+                onClick={() => setInputMode('demo')}
+                disabled={isRunning}
+              >
+                Demo Fog Clip
+              </button>
+            </div>
+            {inputMode === 'demo' && (
+              <div className="meta-text">
+                Plays bundled clip at <code>/videos/fog_demo.mp4</code> (add file at{' '}
+                <code>app/public/videos/fog_demo.mp4</code> or set{' '}
+                <code>VITE_DEMO_VIDEO_URL</code>).
+              </div>
+            )}
+
+            {gpsMode === 'virtual' && (
               <>
                 <label className="field-label">Choose Famous Indian Road (OpenStreetMap)</label>
                 <div className="preset-list">
@@ -501,61 +549,32 @@ export function App() {
                     </button>
                   ))}
                 </div>
-
-                <div className="row-gap">
-                  {!isRunning ? (
-                    <button
-                      className="btn start"
-                      onClick={startPipeline}
-                      disabled={isLoadingRoute || !virtualRoute}
-                    >
-                      {isLoadingRoute ? 'Loading OSM Road...' : 'Start Virtual Drive'}
-                    </button>
-                  ) : (
-                    <button className="btn stop" onClick={stopPipeline}>
-                      Stop Drive
-                    </button>
-                  )}
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="row-gap">
-                  <button
-                    className={`btn ${inputMode === 'camera' ? 'primary' : 'ghost'}`}
-                    onClick={() => setInputMode('camera')}
-                    disabled={isRunning}
-                  >
-                    Rear Camera
-                  </button>
-                  <label className={`btn ${inputMode === 'video' ? 'primary' : 'ghost'}`}>
-                    Upload Fog Clip
-                    <input
-                      type="file"
-                      accept="video/*"
-                      onChange={handleVideoUpload}
-                      hidden
-                      disabled={isRunning}
-                    />
-                  </label>
-                </div>
-                <div className="row-gap">
-                  {!isRunning ? (
-                    <button
-                      className="btn start"
-                      onClick={startPipeline}
-                      disabled={isInitializing}
-                    >
-                      Start Detection
-                    </button>
-                  ) : (
-                    <button className="btn stop" onClick={stopPipeline}>
-                      Stop
-                    </button>
-                  )}
-                </div>
               </>
             )}
+
+            <div className="row-gap">
+              {!isRunning ? (
+                <button
+                  className="btn start"
+                  onClick={startPipeline}
+                  disabled={
+                    isInitializing || (gpsMode === 'virtual' && (isLoadingRoute || !virtualRoute))
+                  }
+                >
+                  {isInitializing
+                    ? 'Loading Model...'
+                    : gpsMode === 'virtual'
+                      ? isLoadingRoute
+                        ? 'Loading OSM Road...'
+                        : 'Start Drive + Detection'
+                      : 'Start Detection'}
+                </button>
+              ) : (
+                <button className="btn stop" onClick={stopPipeline}>
+                  Stop
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="panel-section">
