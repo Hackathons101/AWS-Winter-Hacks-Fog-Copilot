@@ -306,6 +306,74 @@ body {
   word-break: break-word;
 }
 
+/* Side-by-side layout when Virtual Road runs alongside Video Detection */
+.single-stage {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.split-mode {
+  align-items: stretch;
+}
+
+.split-stage {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 8px;
+  min-height: 460px;
+}
+
+.split-stage .video-wrapper {
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  min-height: 300px;
+  background: #000;
+}
+
+.split-stage .virtual-map-shell {
+  border-radius: 10px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  min-height: 300px;
+}
+
+.split-stage .virtual-map-canvas {
+  min-height: 300px;
+}
+
+.split-stage .nav-banner {
+  padding: 8px 10px;
+  max-width: min(260px, 65%);
+}
+
+.split-stage .nav-route-card {
+  max-width: 190px;
+  padding: 6px 8px;
+}
+
+.split-stage .hud-bottom-bar {
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 0.72rem;
+}
+
+@media (max-width: 1120px) {
+  .split-stage {
+    grid-template-columns: 1fr;
+  }
+
+  .split-stage .video-wrapper,
+  .split-stage .virtual-map-shell,
+  .split-stage .virtual-map-canvas {
+    min-height: 320px;
+  }
+}
+
 /* Virtual Drive — Google Maps-style Navigation UI */
 .virtual-map-shell {
   position: relative;
