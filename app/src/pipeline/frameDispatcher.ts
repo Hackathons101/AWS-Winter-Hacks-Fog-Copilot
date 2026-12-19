@@ -15,6 +15,11 @@ export interface DispatcherOptions {
   getReturnPreview: () => boolean;
 }
 
+// Throttle visibility to 4 Hz (VISIBILITY_INTERVAL_MS = 250).
+// Capture a tiny 160×120 bitmap directly via createImageBitmap(video, { resizeWidth: 160, resizeHeight: 120, resizeQuality: 'low' }) — decoupled from detection's full-res bitmap.
+const VISIBILITY_INTERVAL_MS = 250; // 4 Hz
+const VISIBILITY_WIDTH = 160;
+const VISIBILITY_HEIGHT = 120;
 /**
  * Latest-frame mailbox dispatcher: never queues frames for either worker.
  */
@@ -23,6 +28,7 @@ export class FrameDispatcher {
   private running = false;
   private detectionBusy = false;
   private visibilityBusy = false;
+  private lastVisibilityAt = 0;
   private frameId = 0;
   private droppedFrames = 0;
   private callbackHandle: number | null = null;
@@ -40,6 +46,7 @@ export class FrameDispatcher {
 
   public stop(): void {
     this.running = false;
+    this.lastVisibilityAt = 0;
     if (this.callbackHandle !== null) {
       if (this.usingRvfc && 'cancelVideoFrameCallback' in this.opts.video) {
         this.opts.video.cancelVideoFrameCallback(this.callbackHandle);
@@ -89,8 +96,9 @@ export class FrameDispatcher {
       video.videoWidth > 0 &&
       video.videoHeight > 0
     ) {
+      const now  = performance.now();
       const sendToDetection = !this.detectionBusy;
-      const sendToVisibility = !this.visibilityBusy;
+      const sendToVisibility = !this.visibilityBusy && now - this.lastVisibilityAt >= VISIBILITY_INTERVAL_MS;
 
       if (!sendToDetection) {
         this.droppedFrames += 1;
@@ -101,40 +109,30 @@ export class FrameDispatcher {
         let visibilityBitmap: ImageBitmap | null = null;
 
         try {
-          const bitmap = await createImageBitmap(video);
-          if (!this.running) {
-            bitmap.close();
-            return;
+          if (sendToDetection){
+            detectionBitmap = await createImageBitmap(video);
           }
-
-          const frameId = ++this.frameId;
-          const meta: FrameMeta = {
-            id: frameId,
-            t: performance.now(),
-            w: bitmap.width,
-            h: bitmap.height,
-          };
-
-          if (sendToDetection && sendToVisibility) {
-            detectionBitmap = bitmap;
-            try {
-              visibilityBitmap = await createImageBitmap(bitmap);
-            } catch (error) {
-              this.opts.onError(
-                error instanceof Error ? error.message : String(error)
-              );
-            }
-          } else if (sendToDetection) {
-            detectionBitmap = bitmap;
-          } else {
-            visibilityBitmap = bitmap;
+          if (sendToVisibility){
+            visibilityBitmap = await createImageBitmap(video, {
+              resizeWidth: VISIBILITY_WIDTH,
+              resizeHeight: VISIBILITY_HEIGHT,
+              resizeQuality: 'low',
+            });
           }
-
           if (!this.running) {
             detectionBitmap?.close();
             visibilityBitmap?.close();
             return;
           }
+
+          const frameId = ++this.frameId;
+          const refBitmap = detectionBitmap ?? visibilityBitmap!;
+          const meta: FrameMeta = {
+            id: frameId,
+            t: now,
+            w: refBitmap.width,
+            h: refBitmap.height,
+          };
 
           if (detectionBitmap) {
             try {
@@ -169,6 +167,7 @@ export class FrameDispatcher {
               };
               this.opts.visibilityWorker.postMessage(msg, [visibilityBitmap]);
               this.visibilityBusy = true;
+              this.lastVisibilityAt = now;
               visibilityBitmap = null;
             } catch (error) {
               visibilityBitmap?.close();
