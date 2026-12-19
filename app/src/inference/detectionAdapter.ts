@@ -12,7 +12,14 @@ export function toDetections(boxes: DetectionBox[]): Detection[] {
   const out: Detection[] = [];
   for (const b of boxes) {
     const cls = COCO_TO_CLS[b.label];
-    if (cls) out.push({ cls, box: [b.x, b.y, b.width, b.height], conf: b.score });
+    if (cls) {
+      out.push({
+        cls,
+        box: [b.x, b.y, b.width, b.height],
+        conf: b.score,
+        isRoadHazard: b.isRoadHazard,
+      });
+    }
   }
   return out;
 }

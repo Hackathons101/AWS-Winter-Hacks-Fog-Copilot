@@ -1,9 +1,9 @@
-import type { DetectionBox } from '../workers/messages';
+import type { Detection } from '@fog/contracts';
 
 export function drawDetections(
   canvas: HTMLCanvasElement | null,
   video: HTMLVideoElement | null,
-  boxes: DetectionBox[]
+  detections: Detection[]
 ): void {
   if (!canvas || !video) return;
 
@@ -21,17 +21,18 @@ export function drawDetections(
   ctx.lineWidth = Math.max(2, Math.round(vw / 320));
   ctx.font = `600 ${Math.max(14, Math.round(vw / 42))}px system-ui, sans-serif`;
 
-  for (const box of boxes) {
-    const x = box.x * vw;
-    const y = box.y * vh;
-    const w = box.width * vw;
-    const h = box.height * vh;
+  for (const detection of detections) {
+    const [normalizedX, normalizedY, normalizedWidth, normalizedHeight] = detection.box;
+    const x = normalizedX * vw;
+    const y = normalizedY * vh;
+    const w = normalizedWidth * vw;
+    const h = normalizedHeight * vh;
 
-    const color = box.isRoadHazard ? '#22d3ee' : '#a3e635';
+    const color = detection.isRoadHazard ? '#22d3ee' : '#a3e635';
     ctx.strokeStyle = color;
     ctx.strokeRect(x, y, w, h);
 
-    const text = `${box.label} ${Math.round(box.score * 100)}%`;
+    const text = `${detection.cls} ${Math.round(detection.conf * 100)}%`;
     const textWidth = ctx.measureText(text).width;
     const pad = 6;
     const labelH = Math.max(20, Math.round(vw / 34));

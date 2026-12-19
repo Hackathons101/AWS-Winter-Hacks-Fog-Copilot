@@ -1,4 +1,5 @@
 import type { ContrastSettings } from '../config/modelConfig';
+import type { FrameMeta, VisibilityResult } from '@fog/contracts';
 
 export interface DetectionBox {
   classId: number;
@@ -22,48 +23,80 @@ export interface WorkerTelemetry {
   prepassBackend: 'webgl2' | 'cpu-fallback';
 }
 
-export type WorkerInitRequest = {
+export interface WorkerRequestBase {
+  type: string;
+}
+
+export interface WorkerResponseBase {
+  type: string;
+}
+
+export interface FrameWorkerRequestBase extends WorkerRequestBase {
+  bitmap: ImageBitmap;
+  meta: FrameMeta;
+}
+
+export interface WorkerInitRequest extends WorkerRequestBase {
   type: 'INIT';
   modelBuffer: ArrayBuffer;
   inputSize: number;
   origin: string;
   crossOriginIsolated: boolean;
-};
+}
 
-export type WorkerDetectRequest = {
+export interface WorkerDetectRequest extends FrameWorkerRequestBase {
   type: 'DETECT';
-  frameId: number;
-  bitmap: ImageBitmap;
   contrast: ContrastSettings;
   confThreshold: number;
   iouThreshold: number;
   returnPreview: boolean;
-};
+}
 
-export type WorkerRequest = WorkerInitRequest | WorkerDetectRequest;
+export type DetectionWorkerRequest = WorkerInitRequest | WorkerDetectRequest;
 
-export type WorkerReadyResponse = {
+export interface WorkerReadyResponse extends WorkerResponseBase {
   type: 'READY';
   executionProvider: string;
   prepassBackend: 'webgl2' | 'cpu-fallback';
   initMs: number;
-};
+}
 
-export type WorkerResultResponse = {
+export interface WorkerResultResponse extends WorkerResponseBase {
   type: 'RESULT';
   frameId: number;
   detections: DetectionBox[];
   telemetry: WorkerTelemetry;
   /** Optional contrast-stretched preview bitmap to inspect what YOLO sees */
   previewBitmap?: ImageBitmap;
-};
+}
 
-export type WorkerErrorResponse = {
+export interface WorkerErrorResponse extends WorkerResponseBase {
   type: 'ERROR';
   message: string;
-};
+}
 
-export type WorkerResponse =
+export type DetectionWorkerResponse =
   | WorkerReadyResponse
   | WorkerResultResponse
   | WorkerErrorResponse;
+
+export interface VisibilityEstimateRequest extends FrameWorkerRequestBase {
+  type: 'ESTIMATE_VISIBILITY';
+}
+
+export type VisibilityWorkerRequest = VisibilityEstimateRequest;
+
+export interface VisibilityWorkerResultResponse extends WorkerResponseBase {
+  type: 'VISIBILITY_RESULT';
+  result: VisibilityResult;
+}
+
+export interface VisibilityWorkerErrorResponse extends WorkerResponseBase {
+  type: 'VISIBILITY_ERROR';
+  frameId: number;
+  message: string;
+}
+
+export type VisibilityWorkerResponse =
+  | VisibilityWorkerResultResponse
+  | VisibilityWorkerErrorResponse;

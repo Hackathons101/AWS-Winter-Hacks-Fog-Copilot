@@ -1,22 +1,28 @@
 import type { ContrastSettings } from '../config/modelConfig';
-import type { WorkerDetectRequest } from '../workers/messages';
+import type { FrameMeta } from '@fog/contracts';
+import type {
+  VisibilityEstimateRequest,
+  WorkerDetectRequest,
+} from '../workers/messages';
 
 export interface DispatcherOptions {
   video: HTMLVideoElement;
-  worker: Worker;
+  detectionWorker: Worker;
+  visibilityWorker: Worker;
+  onError: (message: string) => void;
   getContrast: () => ContrastSettings;
   getThresholds: () => { conf: number; iou: number };
   getReturnPreview: () => boolean;
 }
 
 /**
- * Latest-frame mailbox dispatcher: never queues frames.
- * Drops incoming video frames if Worker 1 is currently busy so latency stays flat.
+ * Latest-frame mailbox dispatcher: never queues frames for either worker.
  */
 export class FrameDispatcher {
   private readonly opts: DispatcherOptions;
   private running = false;
-  private busy = false;
+  private detectionBusy = false;
+  private visibilityBusy = false;
   private frameId = 0;
   private droppedFrames = 0;
   private callbackHandle: number | null = null;
@@ -29,7 +35,6 @@ export class FrameDispatcher {
   public start(): void {
     if (this.running) return;
     this.running = true;
-    this.busy = false;
     this.scheduleNext();
   }
 
@@ -45,8 +50,12 @@ export class FrameDispatcher {
     }
   }
 
-  public markWorkerIdle(): void {
-    this.busy = false;
+  public markDetectionWorkerIdle(): void {
+    this.detectionBusy = false;
+  }
+
+  public markVisibilityWorkerIdle(): void {
+    this.visibilityBusy = false;
   }
 
   public getDroppedFrames(): number {
@@ -59,11 +68,13 @@ export class FrameDispatcher {
     if ('requestVideoFrameCallback' in video) {
       this.usingRvfc = true;
       this.callbackHandle = video.requestVideoFrameCallback(() => {
+        this.callbackHandle = null;
         void this.onFrame();
       });
     } else {
       this.usingRvfc = false;
       this.callbackHandle = requestAnimationFrame(() => {
+        this.callbackHandle = null;
         void this.onFrame();
       });
     }
@@ -78,29 +89,101 @@ export class FrameDispatcher {
       video.videoWidth > 0 &&
       video.videoHeight > 0
     ) {
-      if (this.busy) {
+      const sendToDetection = !this.detectionBusy;
+      const sendToVisibility = !this.visibilityBusy;
+
+      if (!sendToDetection) {
         this.droppedFrames += 1;
-      } else {
-        this.busy = true;
+      }
+
+      if (sendToDetection || sendToVisibility) {
+        let detectionBitmap: ImageBitmap | null = null;
+        let visibilityBitmap: ImageBitmap | null = null;
+
         try {
           const bitmap = await createImageBitmap(video);
           if (!this.running) {
             bitmap.close();
             return;
           }
-          const { conf, iou } = this.opts.getThresholds();
-          const msg: WorkerDetectRequest = {
-            type: 'DETECT',
-            frameId: ++this.frameId,
-            bitmap,
-            contrast: this.opts.getContrast(),
-            confThreshold: conf,
-            iouThreshold: iou,
-            returnPreview: this.opts.getReturnPreview(),
+
+          const frameId = ++this.frameId;
+          const meta: FrameMeta = {
+            id: frameId,
+            t: performance.now(),
+            w: bitmap.width,
+            h: bitmap.height,
           };
-          this.opts.worker.postMessage(msg, [bitmap]);
-        } catch {
-          this.busy = false;
+
+          if (sendToDetection && sendToVisibility) {
+            detectionBitmap = bitmap;
+            try {
+              visibilityBitmap = await createImageBitmap(bitmap);
+            } catch (error) {
+              this.opts.onError(
+                error instanceof Error ? error.message : String(error)
+              );
+            }
+          } else if (sendToDetection) {
+            detectionBitmap = bitmap;
+          } else {
+            visibilityBitmap = bitmap;
+          }
+
+          if (!this.running) {
+            detectionBitmap?.close();
+            visibilityBitmap?.close();
+            return;
+          }
+
+          if (detectionBitmap) {
+            try {
+              const { conf, iou } = this.opts.getThresholds();
+              const msg: WorkerDetectRequest = {
+                type: 'DETECT',
+                bitmap: detectionBitmap,
+                meta,
+                contrast: this.opts.getContrast(),
+                confThreshold: conf,
+                iouThreshold: iou,
+                returnPreview: this.opts.getReturnPreview(),
+              };
+              this.opts.detectionWorker.postMessage(msg, [detectionBitmap]);
+              this.detectionBusy = true;
+              detectionBitmap = null;
+            } catch (error) {
+              detectionBitmap?.close();
+              detectionBitmap = null;
+              this.opts.onError(
+                error instanceof Error ? error.message : String(error)
+              );
+            }
+          }
+
+          if (visibilityBitmap) {
+            try {
+              const msg: VisibilityEstimateRequest = {
+                type: 'ESTIMATE_VISIBILITY',
+                bitmap: visibilityBitmap,
+                meta,
+              };
+              this.opts.visibilityWorker.postMessage(msg, [visibilityBitmap]);
+              this.visibilityBusy = true;
+              visibilityBitmap = null;
+            } catch (error) {
+              visibilityBitmap?.close();
+              visibilityBitmap = null;
+              this.opts.onError(
+                error instanceof Error ? error.message : String(error)
+              );
+            }
+          }
+        } catch (error) {
+          detectionBitmap?.close();
+          visibilityBitmap?.close();
+          this.opts.onError(
+            error instanceof Error ? error.message : String(error)
+          );
         }
       }
     }
