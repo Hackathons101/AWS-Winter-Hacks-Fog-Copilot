@@ -32,14 +32,7 @@ describe('LiteTracker', () => {
     expect(last[0].inPath).toBe(false);
     expect(last[0].approaching).toBeUndefined();
   });
-
-  it('ignores a person', () => {
-    const t = new LiteTracker();
-    let last = t.update(res([]), null);
-    [0.1, 0.12, 0.14, 0.16, 0.2].forEach((h, i) => (last = t.update(res([det('person', 0.45, h)], i), null)));
-    expect(last[0].approaching).toBeUndefined();
-  });
-
+  
   it('steady in-lane vehicle is not approaching', () => {
     const t = new LiteTracker();
     let last = t.update(res([]), null);

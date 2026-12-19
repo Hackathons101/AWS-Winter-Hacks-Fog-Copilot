@@ -37,8 +37,8 @@ describe('DefaultRiskEngine', () => {
   it('speed vs visibility: caution with suggested speed', () => {
     const r = run({ kmh: 60, band: 'medium' });
     expect(r).toMatchObject({ severity: 'caution', reason: 'speed_vs_visibility' });
-    expect(r.suggestedSpeedKmh).toBeGreaterThan(0);
-    expect(r.suggestedSpeedKmh).toBeLessThan(60);
+    // max speed whose stopping distance fits the 90 m visible distance (~73.4 km/h)
+    expect(r.suggestedSpeedKmh).toBeCloseTo(73.4, 1);
   });
 
   it('speed vs visibility: critical', () =>

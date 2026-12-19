@@ -28,9 +28,14 @@ import type {
 import { FrameDispatcher } from './frameDispatcher';
 import { DEFAULT_ROAD_API_URL } from '../config/store';
 import { AwsRoadContextProvider } from '../inputs/roadContextProvider';
+import type { Alert, AlertArbiter, RiskEngine, Tracker } from '@fog/contracts';
+import { LiteTracker, DefaultRiskEngine } from '@fog/core';
+import { DEFAULT_RISK_CONFIG } from '../config/riskConfig';
 
 export type { InputSourceMode };
 export type GpsMode = 'gps' | 'virtual' | 'off';
+
+const RISK_TICK_MS = 100; // 10 Hz
 
 /** Read by the dispatcher on every frame, so changes apply without restarting the loop. */
 export interface RuntimeSettings {
@@ -56,6 +61,8 @@ export interface OrchestratorEvents {
   onVehicleState?(state: VehicleState): void;
   onError(message: string): void;
   onRoadContext?(context: RoadContext): void;
+  /** Fired when the alert arbiter turns a risk assessment into an alert. */
+  onAlert?(alert: Alert): void;
 }
 
 export interface LoadModelOptions {
@@ -74,9 +81,21 @@ export class Orchestrator {
   private wakeLock: WakeLockSentinel | null = null;
   private ready = false;
 
+  // Tracker + risk engine (swap LiteTracker for a real tracker here later)
+  private readonly tracker: Tracker = new LiteTracker();
+  private readonly riskEngine: RiskEngine = new DefaultRiskEngine();
+  private latestVis: VisibilityResult | null = null;
+  private lastDetectionT: number | null = null;
+  private vehicleAt = 0; // performance.now() when latestVehicle arrived
+  private startedAt = 0;
+  private detectionSeq = 0;
+  private riskTimer: number | null = null;
+
   constructor(
     private readonly events: OrchestratorEvents,
-    private readonly getSettings: () => RuntimeSettings
+    private readonly getSettings: () => RuntimeSettings,
+    /** Receives every 10 Hz RiskAssessment. Optional until the arbiter exists. */
+    private readonly arbiter: AlertArbiter | null = null
   ) {}
 
   public isReady(): boolean {
@@ -103,8 +122,16 @@ export class Orchestrator {
       if (msg.type === 'RESULT') {
         this.dispatcher?.markDetectionWorkerIdle();
 
+        const detections = toDetections(msg.detections);
+        const nowT = performance.now();
+        this.tracker.update(
+          { frameId: ++this.detectionSeq, t: nowT, detections, inferMs: msg.telemetry.inferMs },
+          this.latestVehicle
+        );
+        this.lastDetectionT = nowT;
+
         this.events.onDetectionResult({
-          detections: toDetections(msg.detections),
+          detections,
           telemetry: msg.telemetry,
           previewBitmap: msg.previewBitmap,
           droppedFrames: this.dispatcher?.getDroppedFrames() ?? 0,
@@ -133,6 +160,7 @@ export class Orchestrator {
       this.dispatcher?.markVisibilityWorkerIdle();
 
       if (msg.type === 'VISIBILITY_RESULT') {
+        this.latestVis = msg.result;
         this.events.onVisibilityResult(msg.result);
       } else {
         this.events.onError(`Visibility worker: ${msg.message}`);
@@ -249,6 +277,10 @@ export class Orchestrator {
       throw new Error('Model is not loaded yet.');
     }
 
+    this.tracker.reset();
+    this.lastDetectionT = null;
+    this.startedAt = performance.now();
+
     await this.cameraSource.start(video, mode, videoFileUrl);
 
     if ('wakeLock' in navigator) {
@@ -271,6 +303,7 @@ export class Orchestrator {
       try {
         await source.start((state) => {
           this.latestVehicle = state;
+          this.vehicleAt = performance.now();
           this.events.onVehicleState?.(state);
           if (this.getSettings().roadContextEnabled) {
             void this.roadProvider.get(state).then((ctx) => {
@@ -302,6 +335,7 @@ export class Orchestrator {
       });
     }
     this.dispatcher.start();
+    this.startRiskLoop();
   }
 
   /** Starts continuous virtual driving along a fetched OpenStreetMap route (no camera/YOLO required). */
@@ -316,6 +350,7 @@ export class Orchestrator {
     this.gpsSource = source;
     await source.start((state) => {
       this.latestVehicle = state;
+      this.vehicleAt = performance.now();
       this.events.onVehicleState?.(state);
       if (this.getSettings().roadContextEnabled) {
         void this.roadProvider.get(state).then((ctx) => {
@@ -326,6 +361,7 @@ export class Orchestrator {
         });
       }
     });
+    this.startRiskLoop();
   }
 
   public setVirtualSpeedKmh(kmh: number): void {
@@ -337,7 +373,48 @@ export class Orchestrator {
     return this.latestRoad;
   }
 
+  private startRiskLoop(): void {
+    this.stopRiskLoop();
+    this.riskTimer = window.setInterval(() => this.riskTick(), RISK_TICK_MS);
+  }
+
+  private stopRiskLoop(): void {
+    if (this.riskTimer !== null) {
+      window.clearInterval(this.riskTimer);
+      this.riskTimer = null;
+    }
+  }
+
+  /** 10 Hz: gather the latest inputs and ask the risk engine. */
+  private riskTick(): void {
+    const now = performance.now();
+    // Re-stamp the vehicle with the local clock so now - vehicle.t is always valid,
+    // whatever clock the GPS source used.
+    const vehicle: VehicleState = this.latestVehicle
+      ? { ...this.latestVehicle, t: this.vehicleAt }
+      : { t: now, lat: 0, lon: 0, speedMps: null, headingDeg: null, accuracyM: 0, source: 'derived' };
+
+    const assessment = this.riskEngine.assess({
+      objects: this.tracker.latest(),
+      vis: this.latestVis ?? { frameId: 0, t: now, band: 'unknown', confidence: 0, inferMs: 0 },
+      vehicle,
+      road: this.latestRoad ?? { t: now, status: 'unavailable', nextBend: null },
+      cfg: DEFAULT_RISK_CONFIG,
+      now,
+      // Virtual drive has no camera, so never report a sensor failure there.
+      // Before the first detection, count from when the pipeline started.
+      lastDetectionTime: this.virtualSource ? now : (this.lastDetectionT ?? this.startedAt),
+    });
+    // The arbiter decides whether this assessment becomes an alert.
+    const alert = this.arbiter?.push(assessment);
+    if (alert) this.events.onAlert?.(alert);
+  }
+
   public stop(): void {
+    this.stopRiskLoop();
+    this.tracker.reset();
+    this.latestVis = null;
+    this.lastDetectionT = null;
     this.dispatcher?.stop();
     this.gpsSource?.stop();
     this.gpsSource = null;
