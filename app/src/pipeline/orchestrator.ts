@@ -28,7 +28,7 @@ import type {
 import { FrameDispatcher } from './frameDispatcher';
 import { DEFAULT_ROAD_API_URL } from '../config/store';
 import { AwsRoadContextProvider } from '../inputs/roadContextProvider';
-import type { Alert, AlertArbiter, RiskEngine, Tracker } from '@fog/contracts';
+import type { Alert, AlertArbiter, AudioEngine, RiskEngine, Tracker } from '@fog/contracts';
 import { LiteTracker, DefaultRiskEngine } from '@fog/core';
 import { DEFAULT_RISK_CONFIG } from '../config/riskConfig';
 
@@ -96,7 +96,9 @@ export class Orchestrator {
     private readonly events: OrchestratorEvents,
     private readonly getSettings: () => RuntimeSettings,
     /** Receives every 10 Hz RiskAssessment. Optional until the arbiter exists. */
-    private readonly arbiter: AlertArbiter | null = null
+    private readonly arbiter: AlertArbiter | null = null,
+    /** Plays alerts. Created by the app and unlocked on the Start tap. */
+    private readonly audio: AudioEngine | null = null
   ) {}
 
   public isReady(): boolean {
@@ -460,12 +462,17 @@ export class Orchestrator {
     });
     // The arbiter decides whether this assessment becomes an alert.
     const alert = this.arbiter?.push(assessment);
-    if (alert) this.events.onAlert?.(alert);
+    if (alert) {
+      this.audio?.play(alert);
+      this.events.onAlert?.(alert);
+    }
   }
 
   public stop(): void {
     this.stopRiskLoop();
     this.visionActive = false;
+    this.audio?.stopAll();
+    this.arbiter?.reset?.();
     this.tracker.reset();
     this.latestVis = null;
     this.visibilityWorker?.postMessage({type : 'RESET_VISIBILITY'})

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Detection, VisibilityResult } from '@fog/contracts';
+import type { Alert, Detection, VisibilityResult } from '@fog/contracts';
 import {
   DEFAULT_CONTRAST_SETTINGS,
   DEFAULT_MODEL_URL,
@@ -31,7 +31,9 @@ import {
 } from '../pipeline/orchestrator';
 import type { WorkerTelemetry } from '../workers/messages';
 import type { RoadContext, VehicleState } from '@fog/contracts';
-import { speedMpsToKmh } from '@fog/core';
+import { DefaultAlertArbiter, formatMessage, speedMpsToKmh } from '@fog/core';
+import { WebAudioEngine } from '../outputs/audioEngine';
+import { DEFAULT_RISK_CONFIG } from '../config/riskConfig';
 import {
   VirtualDriveMap,
   type VirtualDriveMapHandle,
@@ -74,6 +76,7 @@ export function App() {
   const [virtualSpeedKmh, setVirtualSpeedKmh] = useState<number>(ROAD_PRESETS[0].defaultSpeedKmh);
   const [virtualRoute, setVirtualRoute] = useState<LoadedRoute | null>(null);
   const [isLoadingRoute, setIsLoadingRoute] = useState(false);
+  const [activeAlert, setActiveAlert] = useState<Alert | null>(null);
 
   // Latest settings, read by the orchestrator on every frame without restarting the loop
   const settingsRef = useRef<RuntimeSettings>({
@@ -92,6 +95,11 @@ export function App() {
   };
   const videoFileUrlRef = useRef<string | null>(null);
   videoFileUrlRef.current = videoFileUrl;
+
+  const audio = useMemo(
+    () => new WebAudioEngine({ getLang: () => DEFAULT_RISK_CONFIG.lang }),
+    []
+  );
 
   const orchestrator = useMemo(
     () =>
@@ -122,11 +130,22 @@ export function App() {
           onVehicleState: setVehicleState,
           onRoadContext: setRoadContext,
           onError: setErrorMsg,
+          onAlert: setActiveAlert,
         },
-        () => settingsRef.current
+        () => settingsRef.current,
+        new DefaultAlertArbiter(),
+        audio
       ),
-    []
+    [audio]
   );
+
+  // Hide the banner when the alert's ttl runs out
+  useEffect(() => {
+    if (!activeAlert) return;
+    const left = Math.max(0, activeAlert.ttlMs - (performance.now() - activeAlert.t));
+    const id = window.setTimeout(() => setActiveAlert((a) => (a === activeAlert ? null : a)), left);
+    return () => window.clearTimeout(id);
+  }, [activeAlert]);
 
   useEffect(() => {
     void isModelCached(modelUrl).then(setIsCachedLocally);
@@ -190,6 +209,7 @@ export function App() {
     orchestrator.stop();
     setVehicleState(null);
     setRoadContext(null);
+    setActiveAlert(null);
     // Clear stale detection state so the HUD doesn't show the last run's results
     setDetections([]);
     setVisibilityResult(null);
@@ -200,6 +220,7 @@ export function App() {
   }, [orchestrator]);
 
   const startPipeline = useCallback(async () => {
+    void audio.unlock(); // must run inside the tap, before any await
     setErrorMsg(null);
     if (gpsMode === 'virtual') {
       if (!virtualRoute) {
@@ -251,6 +272,7 @@ export function App() {
     virtualRoute,
     virtualSpeedKmh,
     stopPipeline,
+    audio,
   ]);
 
   const handleSelectPreset = (presetId: string) => {
@@ -367,6 +389,34 @@ export function App() {
             <div className="video-wrapper">
               <video ref={videoRef} playsInline muted className="video-feed" />
               <canvas ref={overlayCanvasRef} className="overlay-canvas" />
+
+              {activeAlert && (
+                <div
+                  role="alert"
+                  style={{
+                    position: 'absolute',
+                    left: 0,
+                    right: 0,
+                    bottom: 56,
+                    zIndex: 5,
+                    padding: '12px 16px',
+                    fontSize: 32,
+                    fontWeight: 700,
+                    textAlign: 'center',
+                    color: '#fff',
+                    background:
+                      activeAlert.severity === 'critical'
+                        ? '#b91c1c'
+                        : activeAlert.severity === 'caution'
+                          ? '#b45309'
+                          : '#0369a1',
+                  }}
+                >
+                  {formatMessage(activeAlert.messageKey, DEFAULT_RISK_CONFIG.lang)}
+                  {activeAlert.params.suggestedKmh != null &&
+                    ` · ≤${activeAlert.params.suggestedKmh} km/h`}
+                </div>
+              )}
 
               {showPrepassPreview && (
                 <div className="pip-preview">
