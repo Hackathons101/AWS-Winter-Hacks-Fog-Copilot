@@ -1,5 +1,5 @@
 import * as ort from 'onnxruntime-web/webgpu';
-import type { WorkerRequest, WorkerResponse } from './messages';
+import type { DetectionWorkerRequest, DetectionWorkerResponse } from './messages';
 import { FogContrastPreprocessor } from '../inference/webglPreprocess';
 import { postprocessYolo } from '../inference/yoloPostprocess';
 
@@ -64,7 +64,7 @@ async function initWorker(
   );
   await session.run({ [inputName]: dummy });
 
-  const response: WorkerResponse = {
+  const response: DetectionWorkerResponse = {
     type: 'READY',
     executionProvider: activeProvider,
     prepassBackend: preprocessor.backend,
@@ -73,8 +73,10 @@ async function initWorker(
   self.postMessage(response);
 }
 
-async function detectFrame(req: Extract<WorkerRequest, { type: 'DETECT' }>): Promise<void> {
-  const { frameId, bitmap, contrast, confThreshold, iouThreshold, returnPreview } = req;
+async function detectFrame(
+  req: Extract<DetectionWorkerRequest, { type: 'DETECT' }>
+): Promise<void> {
+  const { meta, bitmap, contrast, confThreshold, iouThreshold, returnPreview } = req;
 
   if (!session || !preprocessor) {
     bitmap.close();
@@ -118,9 +120,9 @@ async function detectFrame(req: Extract<WorkerRequest, { type: 'DETECT' }>): Pro
   const totalMs = performance.now() - frameStart;
   const fps = computeRollingFps(performance.now());
 
-  const response: WorkerResponse = {
+  const response: DetectionWorkerResponse = {
     type: 'RESULT',
-    frameId,
+    frameId: meta.id,
     detections,
     telemetry: {
       prepassMs: prep.prepassMs,
@@ -141,7 +143,7 @@ async function detectFrame(req: Extract<WorkerRequest, { type: 'DETECT' }>): Pro
   self.postMessage(response, transferables);
 }
 
-self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
+self.onmessage = async (event: MessageEvent<DetectionWorkerRequest>) => {
   const msg = event.data;
   try {
     if (msg.type === 'INIT') {
@@ -156,7 +158,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    const errRes: WorkerResponse = { type: 'ERROR', message };
+    const errRes: DetectionWorkerResponse = { type: 'ERROR', message };
     self.postMessage(errRes);
   }
 };

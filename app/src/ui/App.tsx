@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { Detection, VisibilityResult } from '@fog/contracts';
 import {
   DEFAULT_CONTRAST_SETTINGS,
   DEFAULT_MODEL_URL,
@@ -21,7 +22,7 @@ import {
   type InputSourceMode,
   type RuntimeSettings,
 } from '../pipeline/orchestrator';
-import type { DetectionBox, WorkerTelemetry } from '../workers/messages';
+import type { WorkerTelemetry } from '../workers/messages';
 
 export function App() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -46,8 +47,9 @@ export function App() {
   const [showPrepassPreview, setShowPrepassPreview] = useState(DEFAULT_SHOW_PREPASS_PREVIEW);
 
   const [telemetry, setTelemetry] = useState<WorkerTelemetry | null>(null);
-  const [detections, setDetections] = useState<DetectionBox[]>([]);
+  const [detections, setDetections] = useState<Detection[]>([]);
   const [droppedFrames, setDroppedFrames] = useState(0);
+  const [visibilityResult, setVisibilityResult] = useState<VisibilityResult | null>(null);
 
   // Latest settings, read by the orchestrator on every frame without restarting the loop
   const settingsRef = useRef<RuntimeSettings>({
@@ -81,15 +83,16 @@ export function App() {
               prepassBackend: info.prepassBackend,
             }));
           },
-          onResult: (r) => {
-            setTelemetry(r.telemetry);
-            setDetections(r.detections);
-            setDroppedFrames(r.droppedFrames);
-            drawDetections(overlayCanvasRef.current, videoRef.current, r.detections);
-            if (r.previewBitmap) {
-              drawPrepassPreview(previewCanvasRef.current, r.previewBitmap);
+          onDetectionResult: (result) => {
+            setTelemetry(result.telemetry);
+            setDetections(result.detections);
+            setDroppedFrames(result.droppedFrames);
+            drawDetections(overlayCanvasRef.current, videoRef.current, result.detections);
+            if (result.previewBitmap) {
+              drawPrepassPreview(previewCanvasRef.current, result.previewBitmap);
             }
           },
+          onVisibilityResult: setVisibilityResult,
           onError: setErrorMsg,
         },
         () => settingsRef.current
@@ -106,7 +109,7 @@ export function App() {
     setIsInitializing(true);
     setWorkerReady(false);
     try {
-      await orchestrator.loadModel(modelUrl, {
+      await orchestrator.loadWorkerAndModel(modelUrl, {
         onProgress: setModelProgress,
         onLoaded: (loaded) => {
           setModelSource(loaded.source);
@@ -182,6 +185,7 @@ export function App() {
           <h1>Fog Copilot · Phase 0</h1>
           <p className="subtitle">
             Worker 1: WebGL2 Contrast/Gamma Stretch → YOLOv11n/v8n ({MODEL_INPUT_SIZE}px)
+            {' · '}Worker 2: Visibility estimator (stub)
           </p>
         </div>
         <div className="status-pills">
@@ -196,6 +200,9 @@ export function App() {
           </span>
           <span className="pill neutral">
             EP: {telemetry?.executionProvider ?? '--'} / {telemetry?.prepassBackend ?? '--'}
+          </span>
+          <span className={`pill ${visibilityResult?.band === 'low' ? 'warn' : 'neutral'}`}>
+            Visibility: {visibilityResult?.band.toUpperCase() ?? 'UNKNOWN'}
           </span>
         </div>
       </header>

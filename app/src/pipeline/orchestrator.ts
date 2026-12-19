@@ -1,13 +1,15 @@
 import { MODEL_INPUT_SIZE, type ContrastSettings } from '../config/modelConfig';
+import type { Detection, VisibilityResult } from '@fog/contracts';
 import {
   loadModelWithCache,
   type LoadedModelResult,
   type ModelLoadProgress,
 } from '../inference/modelCache';
+import { toDetections } from '../inference/detectionAdapter';
 import type {
-  DetectionBox,
+  DetectionWorkerResponse,
+  VisibilityWorkerResponse,
   WorkerInitRequest,
-  WorkerResponse,
   WorkerTelemetry,
 } from '../workers/messages';
 import { FrameDispatcher } from './frameDispatcher';
@@ -27,12 +29,13 @@ export interface OrchestratorEvents {
     executionProvider: string;
     prepassBackend: WorkerTelemetry['prepassBackend'];
   }): void;
-  onResult(r: {
-    detections: DetectionBox[];
+  onDetectionResult(result: {
+    detections: Detection[];
     telemetry: WorkerTelemetry;
     previewBitmap?: ImageBitmap;
     droppedFrames: number;
   }): void;
+  onVisibilityResult(result: VisibilityResult): void;
   onError(message: string): void;
 }
 
@@ -42,7 +45,8 @@ export interface LoadModelOptions {
 }
 
 export class Orchestrator {
-  private worker: Worker | null = null;
+  private detectionWorker: Worker | null = null;
+  private visibilityWorker: Worker | null = null;
   private dispatcher: FrameDispatcher | null = null;
   private stream: MediaStream | null = null;
   private wakeLock: WakeLockSentinel | null = null;
@@ -58,62 +62,154 @@ export class Orchestrator {
     return this.ready;
   }
 
-  /** Spawns the worker, loads weights (cache first), then initialises ONNX in the worker. */
-  public async loadModel(url: string, opts: LoadModelOptions = {}): Promise<void> {
+  private registerWorkerListeners(
+    detectionWorker: Worker,
+    visibilityWorker: Worker
+  ): void {
+
+    // Detection worker listeners
+    detectionWorker.onmessage = (
+      event: MessageEvent<DetectionWorkerResponse>
+    ) => {
+      if (this.detectionWorker !== detectionWorker) return;
+
+      const msg = event.data;
+
+      if (msg.type === 'RESULT') {
+        this.dispatcher?.markDetectionWorkerIdle();
+
+        this.events.onDetectionResult({
+          detections: toDetections(msg.detections),
+          telemetry: msg.telemetry,
+          previewBitmap: msg.previewBitmap,
+          droppedFrames: this.dispatcher?.getDroppedFrames() ?? 0,
+        });
+      } else if (msg.type === 'ERROR') {
+        this.dispatcher?.markDetectionWorkerIdle();
+        this.events.onError(msg.message);
+      }
+    };
+
+    detectionWorker.onerror = (err) => {
+      if (this.detectionWorker !== detectionWorker) return;
+
+      this.dispatcher?.markDetectionWorkerIdle();
+      this.events.onError(err.message || 'Detection worker crashed');
+    };
+
+    // Visibility worker listeners
+    visibilityWorker.onmessage = (
+      event: MessageEvent<VisibilityWorkerResponse>
+    ) => {
+      if (this.visibilityWorker !== visibilityWorker) return;
+
+      const msg = event.data;
+
+      this.dispatcher?.markVisibilityWorkerIdle();
+
+      if (msg.type === 'VISIBILITY_RESULT') {
+        this.events.onVisibilityResult(msg.result);
+      } else {
+        this.events.onError(`Visibility worker: ${msg.message}`);
+      }
+    };
+
+    visibilityWorker.onerror = (err) => {
+      if (this.visibilityWorker !== visibilityWorker) return;
+
+      this.dispatcher?.markVisibilityWorkerIdle();
+      this.events.onError(err.message || 'Visibility worker crashed');
+    };
+  }
+
+  private initializeDetectionWorker(
+    worker: Worker,
+    initMsg: WorkerInitRequest
+  ): Promise<void> {
+
+    return new Promise<void>((resolve, reject) => {
+
+      const handleInitMessage = (
+        event: MessageEvent<DetectionWorkerResponse>
+      ) => {
+        if (this.detectionWorker !== worker) {
+          worker.removeEventListener('message', handleInitMessage);
+          reject(new Error('Detection worker was replaced'));
+          return;
+        }
+
+        const msg = event.data;
+
+        if (msg.type === 'READY') {
+          this.ready = true;
+
+          this.events.onReady({
+            executionProvider: msg.executionProvider,
+            prepassBackend: msg.prepassBackend,
+          });
+
+          worker.removeEventListener('message', handleInitMessage);
+          resolve();
+
+        } else if (msg.type === 'ERROR') {
+          worker.removeEventListener('message', handleInitMessage);
+          reject(new Error(msg.message));
+        }
+      };
+
+      worker.addEventListener('message', handleInitMessage);
+
+      worker.postMessage(initMsg, [initMsg.modelBuffer]);
+    });
+  }
+
+  /** Spawns both workers, then loads and initialises the detection model. */
+  public async loadWorkerAndModel(
+    url: string,
+    opts: LoadModelOptions = {}
+  ): Promise<void> {
     this.ready = false;
-    this.worker?.terminate();
-    const worker = new Worker(
+
+    // Stop existing workers and dispatcher
+    this.dispatcher?.stop();
+    this.dispatcher = null;
+
+    this.detectionWorker?.terminate();
+    this.visibilityWorker?.terminate();
+
+    // Create new workers
+    const detectionWorker = new Worker(
       new URL('../workers/detection.worker.ts', import.meta.url),
       { type: 'module' }
     );
-    this.worker = worker;
 
+    const visibilityWorker = new Worker(
+      new URL('../workers/visibility.worker.ts', import.meta.url),
+      { type: 'module' }
+    );
+
+    this.detectionWorker = detectionWorker;
+    this.visibilityWorker = visibilityWorker;
+
+    // Register persistent listeners
+    this.registerWorkerListeners(detectionWorker, visibilityWorker);
+
+    // Load model
     const loaded = await loadModelWithCache(url, opts.onProgress);
+
     opts.onLoaded?.({
       source: loaded.source,
       byteLength: loaded.byteLength,
       loadMs: loaded.loadMs,
     });
 
-    await new Promise<void>((resolve, reject) => {
-      worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
-        const msg = event.data;
-        if (msg.type === 'READY') {
-          this.ready = true;
-          this.events.onReady({
-            executionProvider: msg.executionProvider,
-            prepassBackend: msg.prepassBackend,
-          });
-          resolve();
-        } else if (msg.type === 'RESULT') {
-          this.dispatcher?.markWorkerIdle();
-          this.events.onResult({
-            detections: msg.detections,
-            telemetry: msg.telemetry,
-            previewBitmap: msg.previewBitmap,
-            droppedFrames: this.dispatcher?.getDroppedFrames() ?? 0,
-          });
-        } else if (msg.type === 'ERROR') {
-          this.dispatcher?.markWorkerIdle();
-          this.events.onError(msg.message);
-          reject(new Error(msg.message));
-        }
-      };
-
-      worker.onerror = (err) => {
-        const message = err.message || 'Worker crashed';
-        this.events.onError(message);
-        reject(new Error(message));
-      };
-
-      const initMsg: WorkerInitRequest = {
-        type: 'INIT',
-        modelBuffer: loaded.buffer,
-        inputSize: MODEL_INPUT_SIZE,
-        origin: window.location.origin,
-        crossOriginIsolated: window.crossOriginIsolated,
-      };
-      worker.postMessage(initMsg, [loaded.buffer]);
+    // Initialise detection worker and wait until READY
+    await this.initializeDetectionWorker(detectionWorker, {
+      type: 'INIT',
+      modelBuffer: loaded.buffer,
+      inputSize: MODEL_INPUT_SIZE,
+      origin: window.location.origin,
+      crossOriginIsolated: window.crossOriginIsolated,
     });
   }
 
@@ -123,7 +219,7 @@ export class Orchestrator {
     mode: InputSourceMode,
     videoFileUrl: string | null
   ): Promise<void> {
-    if (!this.ready || !this.worker) {
+    if (!this.ready || !this.detectionWorker || !this.visibilityWorker) {
       throw new Error('Model is not loaded yet.');
     }
     this.video = video;
@@ -155,25 +251,36 @@ export class Orchestrator {
     }
 
     if ('wakeLock' in navigator) {
-      this.wakeLock = await navigator.wakeLock.request('screen').catch(() => null);
+      try {
+        this.wakeLock = await navigator.wakeLock.request('screen');
+        console.info('Screen wake lock acquired.');
+      } catch (error) {
+        this.wakeLock = null;
+        console.warn('Screen wake lock request failed:', error);
+      }
+    } else {
+      console.warn('Screen Wake Lock API is not supported by this browser.');
     }
 
-    this.dispatcher = new FrameDispatcher({
-      video,
-      worker: this.worker,
-      getContrast: () => this.getSettings().contrast,
-      getThresholds: () => {
-        const s = this.getSettings();
-        return { conf: s.confThreshold, iou: s.iouThreshold };
-      },
-      getReturnPreview: () => this.getSettings().returnPreview,
-    });
+    if (!this.dispatcher) {
+      this.dispatcher = new FrameDispatcher({
+        video,
+        detectionWorker: this.detectionWorker,
+        visibilityWorker: this.visibilityWorker,
+        onError: this.events.onError,
+        getContrast: () => this.getSettings().contrast,
+        getThresholds: () => {
+          const s = this.getSettings();
+          return { conf: s.confThreshold, iou: s.iouThreshold };
+        },
+        getReturnPreview: () => this.getSettings().returnPreview,
+      });
+    }
     this.dispatcher.start();
   }
 
   public stop(): void {
     this.dispatcher?.stop();
-    this.dispatcher = null;
     this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = null;
     if (this.wakeLock) {
@@ -189,8 +296,11 @@ export class Orchestrator {
   /** Stops everything and kills the worker. The instance can still load a model again. */
   public dispose(): void {
     this.stop();
-    this.worker?.terminate();
-    this.worker = null;
+    this.dispatcher = null;
+    this.detectionWorker?.terminate();
+    this.detectionWorker = null;
+    this.visibilityWorker?.terminate();
+    this.visibilityWorker = null;
     this.ready = false;
   }
 }
