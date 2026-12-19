@@ -84,11 +84,23 @@ export interface VisibilityEstimateRequest extends FrameWorkerRequestBase {
   type: 'ESTIMATE_VISIBILITY';
 }
 
-export type VisibilityWorkerRequest = VisibilityEstimateRequest;
+export interface VisibilityResetRequest extends WorkerRequestBase {
+  type: 'RESET_VISIBILITY';
+}
+
+export type VisibilityWorkerRequest =
+  | VisibilityEstimateRequest
+  | VisibilityResetRequest;
 
 export interface VisibilityWorkerResultResponse extends WorkerResponseBase {
   type: 'VISIBILITY_RESULT';
   result: VisibilityResult;
+  /** Optional debug payload for live threshold calibration. */
+  debug?: {
+    fogScore: number;
+    rawBand: VisibilityResult['band'];
+    features: Record<string, number>;
+  };
 }
 
 export interface VisibilityWorkerErrorResponse extends WorkerResponseBase {

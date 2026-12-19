@@ -308,7 +308,7 @@ export function App() {
           <h1>Fog Copilot · Phase 0</h1>
           <p className="subtitle">
             Worker 1: WebGL2 Contrast/Gamma Stretch → YOLOv11n/v8n ({MODEL_INPUT_SIZE}px)
-            {' · '}Worker 2: Visibility estimator (stub)
+            {' · '}Worker 2: Visibility estimator (4 Hz)
           </p>
         </div>
         <div className="status-pills">
@@ -324,8 +324,21 @@ export function App() {
           <span className="pill neutral">
             EP: {telemetry?.executionProvider ?? '--'} / {telemetry?.prepassBackend ?? '--'}
           </span>
-          <span className={`pill ${visibilityResult?.band === 'low' ? 'warn' : 'neutral'}`}>
+          <span
+            className={`pill ${
+              visibilityResult?.band === 'high'
+                ? 'ok'
+                : visibilityResult?.band === 'low' ||
+                    visibilityResult?.band === 'medium' ||
+                    visibilityResult?.band === 'unknown'
+                  ? 'warn'
+                  : 'neutral'
+            }`}
+          >
             Visibility: {visibilityResult?.band.toUpperCase() ?? 'UNKNOWN'}
+            {visibilityResult && visibilityResult.band !== 'unknown'
+              ? ` (${Math.round(visibilityResult.confidence * 100)}%)`
+              : ''}
           </span>
           <span className="pill neutral">
             Speed: {speedKmh !== null ? `${speedKmh.toFixed(0)} km/h` : '--'}

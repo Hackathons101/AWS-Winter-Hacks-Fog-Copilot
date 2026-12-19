@@ -165,6 +165,9 @@ export class Orchestrator {
 
       if (msg.type === 'VISIBILITY_RESULT') {
         this.latestVis = msg.result;
+        if (msg.debug) {
+          console.log('[vis]', msg.result.band, msg.debug.fogScore.toFixed(2), msg.debug.features);
+        }
         this.events.onVisibilityResult(msg.result);
       } else {
         this.events.onError(`Visibility worker: ${msg.message}`);
@@ -282,6 +285,8 @@ export class Orchestrator {
     }
 
     this.tracker.reset();
+    this.latestVis = null;
+    this.visibilityWorker.postMessage({ type: 'RESET_VISIBILITY' });
     this.lastDetectionT = null;
     this.startedAt = performance.now();
 
@@ -463,6 +468,7 @@ export class Orchestrator {
     this.visionActive = false;
     this.tracker.reset();
     this.latestVis = null;
+    this.visibilityWorker?.postMessage({type : 'RESET_VISIBILITY'})
     this.lastDetectionT = null;
     this.dispatcher?.stop();
     this.gpsSource?.stop();
