@@ -54,14 +54,16 @@ In winters, when drivers cannot see past a short wall of white haze, they often 
 ### 3.1 Loading & Caching the Model Weights
 The app points to the ONNX (Open Neural Network Exchange—a portable AI model format) model hosted on Amazon S3 (with a local fallback).
 
-<!-- SCREENSHOT: 02_model_cache_panel.png | Close-up of Section 1 panel showing model URL, Load & Cache Model button, and CACHED ON DEVICE state -->
+![img1](/docs/diagrams/model-cache.png)
+
 *Figure 1: One-time model download and on-device caching status.*
 
 ### 3.2 Starting Detection, Permissions & Audio Unlock
 Under **Video Input & Start**, pick **Rear Camera**, **Upload Clip** (local MP4/WebM), or **Demo Fog Clip** (bundled test video). Tapping **Start Detection** (or **Start Drive + Detection**) starts video playback, keeps the phone screen awake, and **unlocks browser audio** in one gesture—required on mobile browsers so spoken warnings play later without another tap.
 
-<!-- SCREENSHOT: 03_input_modes_and_start.png | Controls showing Navigation/GPS Mode pills (Live GPS / Virtual Road / Off), Video Frame Source buttons, and Start Detection button -->
-*Figure 3: Input selection and one-tap start (which also unlocks audio alerts).*
+![img2](/docs/diagrams/permission.png)
+
+*Figure 2: Input selection and one-tap start (which also unlocks audio alerts).*
 
 ### 3.3 Live Status Pills & Heads-Up Display (HUD)
 - **Detection Overlay:** Cyan boxes mark priority road hazards (vehicles, pedestrians, dogs, cows, traffic lights, stop signs) with class and confidence %.
@@ -69,20 +71,23 @@ Under **Video Input & Start**, pick **Rear Camera**, **Upload Clip** (local MP4/
 - **Speed, Heading & Bend:** Shows speed (`km/h`), compass heading, and the next curve's distance and radius (amber under 150 m; `Straight` when clear).
 - **Diagnostics:** Shows live frames per second (FPS), enhancement time, detector time, processing mode (phone graphics chip vs. CPU fallback), object count, total frame time, dropped frames, GPS source/accuracy, and Road API status.
 
-<!-- SCREENSHOT: 04_live_hud_detections.png | Active driving frame with cyan bounding boxes on vehicles, Visibility pill showing LOW or MEDIUM, and bottom HUD bar visible -->
-*Figure 4: Live camera view with bounding boxes, visibility band, and diagnostic pills.*
+![img3](/docs/diagrams/live-hud.png)
+
+*Figure 3: Live camera view with bounding boxes, visibility band, and diagnostic pills.*
 
 ### 3.4 Alert Banners & Hands-Free Voice Warnings
 Risk warnings appear as bold banners—**blue** (info), **amber** (caution), or **red** (critical)—paired with spoken audio. Speed warnings append a suggested maximum speed (e.g., `· ≤44 km/h`). Banners auto-clear after 3–6 s.
 
-<!-- SCREENSHOT: 05_critical_alert_banner.png | Red critical alert banner visible over the video feed alongside suggested max speed -->
-*Figure 5: Critical alert banner with spoken warning and speed guidance.*
+![img4](/docs/diagrams/alerts.png)
+
+*Figure 4: Critical alert banner with spoken warning and speed guidance.*
 
 ### 3.5 Contrast-Boost Controls & Preview Window
 Section 3 of the control panel lets users tune the **contrast and brightness boost** that cuts through flat white fog haze before object detection runs. You can switch it on or off for side-by-side comparison, toggle a small **preview window** showing the exact enhanced square frame fed to the detector, and slide **Contrast** (`1.0–2.5`), **Gamma** (`0.6–2.0`), **Black Point** (`0.0–0.35`), and **Confidence** (`0.15–0.75`). Changes take effect immediately without restarting the camera. These are then given input to the **Object Detection Model YOLOv11n**
 
-<!-- SCREENSHOT: 06_pip_contrast_ab.png | Side-by-side comparison or frame showing the YOLO Input PiP preview window with WebGL Fog-Cut ON vs raw video -->
-*Figure 6: Picture-in-picture preview showing what the object detector actually receives after GPU contrast stretching.*
+![img5](/docs/diagrams/contrast.png)
+
+*Figure 5: Picture-in-picture preview showing what the object detector actually receives after GPU contrast stretching.*
 
 ### 3.6 Virtual Road Mode & Bend-Ahead Warnings
 Because you cannot easily drive a hill road in dense fog during a demo, switching **Navigation / GPS Mode** to **Virtual Road** splits the screen with an interactive OpenStreetMap view. Judges can pick from four **real Indian roads** fetched live from OpenStreetMap's routing service:
@@ -93,14 +98,16 @@ Because you cannot easily drive a hill road in dense fog during a demo, switchin
 
 A live speed slider (`20–120 km/h`) and quick chips (`30, 50, 70, 90, 110`) let judges simulate driving faster into curves while watching the **AWS Lambda** road-geometry status pill, bend distance countdown, and curve markers update in real time—with video/YOLO detection running side by side.
 
-<!-- SCREENSHOT: 07_virtual_road_split.png | Split-screen mode showing fog video + detections on the left and the Leaflet Indian road map with bend pin and speed badge on the right -->
-*Figure 7: Virtual Road split-screen mode pairing live fog detection with real OpenStreetMap road curvature.*
+![img6](/docs/diagrams/bend-virtual.png)
+
+*Figure 6: Virtual Road split-screen mode pairing live fog detection with real OpenStreetMap road curvature.*
 
 ### 3.7 Sensor-Failure State
 If camera/video detection stalls for more than **1 second** while vision mode is active (for example, a frozen worker or severely overloaded phone), Fog Copilot immediately escalates to a **critical** red alert: *"Cannot assess road. Slow down."*
 
-<!-- SCREENSHOT: 08_sensor_failure_state.png | Screenshot showing the red sensor-failure alert banner or error panel (if reproducible) -->
-*Figure 8: Fail-safe alert triggered when object detections stop arriving for over 1 second.*
+![img7](/docs/diagrams/unknown.png)
+
+*Figure 7: Fail-safe alert triggered when object detections stop arriving for over 1 second.*
 
 ---
 
