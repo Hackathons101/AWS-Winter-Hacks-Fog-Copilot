@@ -3,7 +3,7 @@
   Phase 0 AWS Deployment Script (User-Controlled):
   1. Verifies AWS CLI authentication
   2. Ensures S3 bucket 'fog-copilot-bucket1' has CORS + public-read for models/*
-  3. Checks/uploads models/yolo11n_320.onnx to S3 (pass -UploadModel to force re-upload)
+  3. Checks/uploads models/best_320.onnx to S3 (pass -UploadModel to force re-upload)
   4. Creates Amplify Gen 3 app 'fog-copilot' if needed and sets VITE_MODEL_URL
   5. Runs local 'pnpm build' check
   6. Deploys the PWA to AWS Amplify Gen 3 (preview environment, HTTPS)
@@ -13,8 +13,8 @@ param(
   [string]$Region = "ap-south-1",
   [string]$AppName = "fog-copilot",
   [string]$BucketName = "fog-copilot-bucket1",
-  [string]$ModelKey = "models/yolo11n_320.onnx",
-  [string]$LocalModelFile = "app/public/models/yolo11n_320.onnx",
+  [string]$ModelKey = "models/best_320.onnx",
+  [string]$LocalModelFile = "app/public/models/best_320.onnx",
   [switch]$UploadModel,
   [switch]$SkipS3Config,
   [string]$RoadApiUrl = ""

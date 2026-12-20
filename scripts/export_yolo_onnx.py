@@ -14,14 +14,14 @@ from ultralytics import YOLO
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--model", default="yolo11n.pt", help="Ultralytics weights (e.g. yolo11n.pt, yolov8n.pt)")
+    parser.add_argument("--model", default="best.pt", help="Ultralytics weights (e.g. best.pt, yolo11n.pt)")
     parser.add_argument("--imgsz", type=int, default=320, help="Square input size (default: 320)")
     parser.add_argument("--half", action="store_true", help="Export FP16 weights (WebGPU only)")
     args = parser.parse_args()
 
     out_dir = Path("app/public/models")
     out_dir.mkdir(parents=True, exist_ok=True)
-    target_path = out_dir / "yolo11n_320.onnx"
+    target_path = out_dir / "best_320.onnx"
 
     print(f"Loading {args.model} and exporting {args.imgsz}x{args.imgsz} ONNX...")
     model = YOLO(args.model)
