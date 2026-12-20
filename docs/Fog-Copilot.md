@@ -54,7 +54,7 @@ In winters, when drivers cannot see past a short wall of white haze, they often 
 ### 3.1 Loading & Caching the Model Weights
 The app points to the ONNX (Open Neural Network Exchange—a portable AI model format) model hosted on Amazon S3 (with a local fallback).
 
-![img1](/docs/diagrams/model-cache.png)
+![img1](/docs/diagrams/model-cache.jpg)
 
 *Figure 1: One-time model download and on-device caching status.*
 
