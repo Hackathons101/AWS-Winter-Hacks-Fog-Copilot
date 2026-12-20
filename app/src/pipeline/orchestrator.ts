@@ -14,7 +14,7 @@ import {
 import { toDetections } from '../inference/detectionAdapter';
 import { CameraSource, type InputSourceMode } from '../inputs/cameraSource';
 import { BrowserGpsSource } from '../inputs/gpsSource';
-import type { LoadedRoute } from '../inputs/roadPresets';
+import { findNextBendAlongRoute, type LoadedRoute } from '../inputs/roadPresets';
 import {
   VirtualDriveSource,
   type VirtualMotionSnapshot,
@@ -80,6 +80,8 @@ export class Orchestrator {
   private readonly cameraSource = new CameraSource();
   private gpsSource: GpsSource | null = null;
   private virtualSource: VirtualDriveSource | null = null;
+  private virtualRoute: LoadedRoute | null = null; // set while a virtual drive is running
+  private virtualDistanceM = 0; // distance driven so far, from the virtual motion stream
   private latestVehicle: VehicleState | null = null;
   private wakeLock: WakeLockSentinel | null = null;
   private ready = false;
@@ -322,14 +324,7 @@ export class Orchestrator {
           this.latestVehicle = state;
           this.vehicleAt = performance.now();
           this.events.onVehicleState?.(state);
-          if (this.getSettings().roadContextEnabled) {
-            void this.roadProvider.get(state).then((ctx) => {
-              if (this.gpsSource === source) {
-                this.latestRoad = ctx;
-                this.events.onRoadContext?.(ctx);
-              }
-            });
-          }
+          this.refreshRoad(state, source);
         });
       } catch (err) {
         // Non-fatal: keep vision pipeline running even if GPS is unavailable.
@@ -357,26 +352,24 @@ export class Orchestrator {
     }
   ): Promise<void> {
     this.stop();
+    this.virtualRoute = route;
+    this.virtualDistanceM = 0;
 
     if ('wakeLock' in navigator) {
       this.wakeLock = await navigator.wakeLock.request('screen').catch(() => null);
     }
 
-    const source = new VirtualDriveSource(route, speedKmh, onMotion);
+    const source = new VirtualDriveSource(route, speedKmh, (snap) => {
+      this.virtualDistanceM = snap.distanceM;
+      onMotion?.(snap);
+    });
     this.virtualSource = source;
     this.gpsSource = source;
     await source.start((state) => {
       this.latestVehicle = state;
       this.vehicleAt = performance.now();
       this.events.onVehicleState?.(state);
-      if (this.getSettings().roadContextEnabled) {
-        void this.roadProvider.get(state).then((ctx) => {
-          if (this.gpsSource === source) {
-            this.latestRoad = ctx;
-            this.events.onRoadContext?.(ctx);
-          }
-        });
-      }
+      this.refreshRoad(state, source);
     });
 
     // Run video + YOLO detection side by side (non-fatal if video/model isn't ready)
@@ -406,10 +399,50 @@ export class Orchestrator {
   public setVirtualSpeedKmh(kmh: number): void {
     this.virtualSource?.setSpeedKmh(kmh);
   }
+
   private readonly roadProvider = new AwsRoadContextProvider(DEFAULT_ROAD_API_URL);
   private latestRoad: RoadContext | null = null;
+  
   public getRoadContext(): RoadContext | null {
     return this.latestRoad;
+  }
+
+  /** Called on every vehicle update: fetch AWS road data, or drop it when the setting is off. */
+  private refreshRoad(state: VehicleState, source: GpsSource): void {
+    if (!this.getSettings().roadContextEnabled) {
+      if (this.latestRoad) {
+        this.latestRoad = null;
+        this.roadProvider.reset();
+      }
+      return;
+    }
+    void this.roadProvider.get(state).then((ctx) => {
+      // Ignore answers from an old run, or that arrive after the setting was turned off
+      if (this.gpsSource === source && this.getSettings().roadContextEnabled) {
+        this.latestRoad = ctx;
+        this.events.onRoadContext?.(ctx);
+      }
+    });
+  }
+
+  /**
+   * Road context for the risk engine. Live AWS data wins when it is fresh ('ok'). Otherwise,
+   * during a virtual drive, the bend is read straight off the OSM route, so the engine sees
+   * the same bend the map shows without any network call.
+   */
+  private roadForRisk(now: number): RoadContext {
+    if (this.latestRoad?.status === 'ok') return this.latestRoad;
+
+    const route = this.virtualRoute;
+    if (route) {
+      const bend = findNextBendAlongRoute(route.points, route.cumDistM, this.virtualDistanceM);
+      return {
+        t: now,
+        status: 'ok',
+        nextBend: bend ? { distanceM: bend.distanceM, radiusM: bend.radiusM } : null,
+      };
+    }
+    return this.latestRoad ?? { t: now, status: 'unavailable', nextBend: null };
   }
 
   /** Single place that builds the FrameDispatcher, shared by start() and startVirtual(). */
@@ -459,7 +492,7 @@ export class Orchestrator {
       objects: this.tracker.latest(),
       vis: this.latestVis ?? { frameId: 0, t: now, band: 'unknown', confidence: 0, inferMs: 0 },
       vehicle,
-      road: this.latestRoad ?? { t: now, status: 'unavailable', nextBend: null },
+      road: this.roadForRisk(now),
       cfg: DEFAULT_RISK_CONFIG,
       now,
       // No camera running (virtual drive without video): never report a sensor failure.
@@ -546,6 +579,8 @@ export class Orchestrator {
     this.gpsSource?.stop();
     this.gpsSource = null;
     this.virtualSource = null;
+    this.virtualRoute = null;
+    this.virtualDistanceM = 0;
     this.latestVehicle = null;
     this.cameraSource.stop();
     this.roadProvider.reset();
