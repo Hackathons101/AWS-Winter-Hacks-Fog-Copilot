@@ -4,10 +4,12 @@ import { makeCfg, makeVis, makeVehicle, makeRoad, makeObj } from './testFixtures
 import type { VisBand, TrackedObject, RoadContext } from '@fog/contracts';
 
 const NOW = 10_000;
+// Pass the same `engine` to several calls to simulate consecutive ticks; omit it for a fresh engine.
 const run = (o: {
   kmh?: number | null; band?: VisBand; objects?: TrackedObject[]; road?: RoadContext; last?: number; vehicleT?: number;
+  engine?: DefaultRiskEngine;
 } = {}) =>
-  new DefaultRiskEngine().assess({
+  (o.engine ?? new DefaultRiskEngine()).assess({
     objects: o.objects ?? [],
     vis: makeVis(o.band ?? 'high'),
     vehicle: makeVehicle(o.kmh === undefined ? 40 : o.kmh, o.vehicleT ?? NOW),
@@ -63,8 +65,31 @@ describe('DefaultRiskEngine', () => {
   it('speed vs visibility: critical', () =>
     expect(run({ kmh: 80, band: 'medium' })).toMatchObject({ severity: 'critical', reason: 'speed_vs_visibility' }));
 
-  it('info when band low and slow', () =>
+  it('info on the first assessment when band is low and slow', () =>
     expect(run({ kmh: 20, band: 'low' })).toMatchObject({ severity: 'info', reason: 'speed_vs_visibility' }));
+
+  it('info when band drops to low while slow', () => {
+    const engine = new DefaultRiskEngine();
+    run({ kmh: 20, band: 'high', engine }); // establishes the previous band
+    expect(run({ kmh: 20, band: 'low', engine })).toMatchObject({
+      severity: 'info',
+      reason: 'speed_vs_visibility',
+    });
+  });
+
+  it('no repeat info while the band stays low', () => {
+    const engine = new DefaultRiskEngine();
+    run({ kmh: 20, band: 'high', engine });
+    run({ kmh: 20, band: 'low', engine });
+    expect(run({ kmh: 20, band: 'low', engine })).toMatchObject({ severity: 'none' });
+  });
+
+  it('info fires again when the band leaves low and comes back', () => {
+    const engine = new DefaultRiskEngine();
+    run({ kmh: 20, band: 'low', engine });
+    expect(run({ kmh: 20, band: 'medium', engine })).toMatchObject({ severity: 'none' });
+    expect(run({ kmh: 20, band: 'low', engine })).toMatchObject({ severity: 'info' });
+  });
 
   it('bend ahead -> caution', () =>
     expect(run({ kmh: 40, band: 'medium', road: makeRoad({ nextBend: { distanceM: 80, radiusM: 100 } }) }))
