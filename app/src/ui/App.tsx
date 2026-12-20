@@ -77,7 +77,7 @@ export function App() {
   const [virtualSpeedKmh, setVirtualSpeedKmh] = useState<number>(ROAD_PRESETS[0].defaultSpeedKmh);
   const [virtualRoute, setVirtualRoute] = useState<LoadedRoute | null>(null);
   const [isLoadingRoute, setIsLoadingRoute] = useState(false);
-  const [activeAlert, setActiveAlert] = useState<Alert | null>(null);
+  const [alerts, setAlerts] = useState<Alert[]>([]);
   const [audioLang, setAudioLang] = useState<Lang>(DEFAULT_RISK_CONFIG.lang);
   const audioLangRef = useRef(audioLang);
   audioLangRef.current = audioLang;
@@ -145,7 +145,7 @@ export function App() {
           onVehicleState: setVehicleState,
           onRoadContext: setRoadContext,
           onError: setErrorMsg,
-          onAlert: setActiveAlert,
+          onAlerts: setAlerts,
         },
         () => settingsRef.current,
         new DefaultAlertArbiter(),
@@ -153,14 +153,6 @@ export function App() {
       ),
     [audio]
   );
-
-  // Hide the banner when the alert's ttl runs out
-  useEffect(() => {
-    if (!activeAlert) return;
-    const left = Math.max(0, activeAlert.ttlMs - (performance.now() - activeAlert.t));
-    const id = window.setTimeout(() => setActiveAlert((a) => (a === activeAlert ? null : a)), left);
-    return () => window.clearTimeout(id);
-  }, [activeAlert]);
 
   useEffect(() => {
     void isModelCached(modelUrl).then(setIsCachedLocally);
@@ -224,7 +216,7 @@ export function App() {
     orchestrator.stop();
     setVehicleState(null);
     setRoadContext(null);
-    setActiveAlert(null);
+    setAlerts([]);
     // Clear stale detection state so the HUD doesn't show the last run's results
     setDetections([]);
     setVisibilityResult(null);
@@ -344,12 +336,7 @@ export function App() {
   const bendSource = useLambdaBend ? 'AWS' : 'OSM';
   const bendKnown = useLambdaBend || osmActive;
   const isSharpBend = nextBend !== null && nextBend.radiusM < 150;
-  const alertTone =
-    activeAlert?.severity === 'critical'
-      ? 'critical'
-      : activeAlert?.severity === 'caution'
-        ? 'caution'
-        : 'info';
+  // `alerts` comes from the arbiter already sorted (highest rank first) and without expired ones.
 
   return (
     <div className="app-shell">
@@ -470,11 +457,18 @@ export function App() {
               <video ref={videoRef} playsInline muted className="video-feed" />
               <canvas ref={overlayCanvasRef} className="overlay-canvas" />
 
-              {activeAlert && (
-                <div role="alert" className={`alert-banner ${alertTone}`}>
-                  {formatMessage(activeAlert.messageKey, audioLang)}
-                  {activeAlert.params.suggestedKmh != null &&
-                    ` · ≤${activeAlert.params.suggestedKmh} km/h`}
+              {alerts.length > 0 && (
+                <div className="alert-stack" role="alert" aria-live="assertive">
+                  {alerts.map((a) => (
+                    <div
+                      key={a.id}
+                      className={`alert-toast ${a.severity}`}
+                      style={{ ['--ttl' as string]: `${a.ttlMs}ms` }}
+                    >
+                      {formatMessage(a.messageKey, audioLang)}
+                      {a.params.suggestedKmh != null && ` · ≤${a.params.suggestedKmh} km/h`}
+                    </div>
+                  ))}
                 </div>
               )}
 
