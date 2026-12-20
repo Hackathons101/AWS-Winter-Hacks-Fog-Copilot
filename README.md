@@ -10,7 +10,7 @@ A phone-browser driving assistant for foggy Indian roads. It spots hazards ahead
 
 ## What It Does
 
-- **On-device hazard detection:** Highlights vehicles, pedestrians, and animals directly in the browser—no video is uploaded.
+- **On-device hazard detection:** Uses a fine-tuned 5-class YOLO11n model (`person`, `bicycle`, `car`, `motorcycle`, `bus`) trained on RTTS fog + 25% clear COCO vehicle images ([benchmark & training notebook](./notebooks/fog_yolo11n_benchmark.ipynb))—no video is uploaded.
 - **Fog-cut contrast boost:** Sharpens washed-out hazy frames before detection, with a live on/off toggle and preview window.
 - **Visibility check:** Estimates fog level (`High`, `Medium`, `Low`, or `Unknown`) and fails safe in darkness, glare, or a blocked lens.
 - **GPS & sharp-bend alerts:** Uses live speed/direction plus OpenStreetMap road shapes to warn before tight curves in poor visibility.
@@ -43,7 +43,7 @@ pnpm dev
 
 Open `https://<YOUR-PC-IP>:5173` on your phone (same Wi-Fi), accept the local HTTPS warning once, tap **Load & Cache Model**, then **Start Detection**.
 
-For full local setup, ONNX export, audio generation, and AWS deployment steps, see the [Setup Guide](./docs/SETUP.md).
+For full local setup, ONNX export, audio generation, and AWS deployment steps, see the [Setup Guide](./docs/Setup.md).
 
 ## Repo Layout
 

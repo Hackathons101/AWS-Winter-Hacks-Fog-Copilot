@@ -119,7 +119,7 @@ If camera/video detection stalls for more than **1 second** while vision mode is
 | --- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | F1  | Capture live video or replay test clips   | Supports the phone's rear camera, an uploaded video file, or the built-in foggy demo clip.                                                                                          |
 | F2  | Clear up hazy video before detection      | Boosts contrast and brightness in real time to cut through fog glare.                                                                                                               |
-| F3  | Spot road hazards directly on the phone   | Runs a lightweight AI detector locally to outline vehicles, pedestrians, and animals.                                                                                               |
+| F3  | Spot road hazards directly on the phone   | Runs a fine-tuned 5-class YOLO11n detector locally (`person`, `bicycle`, `car`, `motorcycle`, `bus`).                                                                               |
 | F4  | Estimate how thick the fog is             | Checks visual cues like contrast, edge sharpness, haze, and color fade—then estimates the visibility level (`Low`, `Medium`, `High`, or `Unknown`).                                 |
 | F5  | Track vehicle speed and direction         | Reads live GPS data, and calculates speed and heading from position changes whenever a phone doesn't report them directly.                                                          |
 | F6  | Warn about sharp curves ahead             | Uses a lightweight cloud service to look up OpenStreetMap road shapes and measure the distance and tightness of the next bend.                                                      |
@@ -173,6 +173,7 @@ Fog Copilot splits cleanly into **on-device real-time processing** (everything l
 #### Perception: Object Detection & WebGL2 Prepass
 - **WebGL2 Contrast Stretch (Why not a dehazing AI?):** Running a second AI model for dehazing in a mobile browser alongside YOLO would double memory usage and hurt frame rate.
 - **Single-Pass Shader:** A lightweight WebGL2 GLSL shader inside **Worker 1** to improve frame clarity.
+- **Fine-Tuned Model (`best.pt` → `best_320.onnx`):** Fine-tuned from `yolo11n.pt` at `320×320` on the RTTS foggy driving dataset + 25% clear COCO vehicle images for 5 classes (`person`, `bicycle`, `car`, `motorcycle`, `bus`), improving `fog_val` `mAP@50` from `0.3505` to `0.5720` and `Recall@0.3` from `0.3006` to `0.5679` ([training & benchmark notebook](../notebooks/fog_yolo11n_benchmark.ipynb)).
 - **YOLO11n Postprocessing**:  Removes overlapping duplicate boxes using class-aware greedy **Non-Maximum Suppression (NMS)** with an **Intersection-over-Union (IoU)** threshold of `0.45` (capped at `40` boxes).
 
 #### Visibility & Fog Estimation
@@ -244,7 +245,7 @@ Fog Copilot intentionally uses a **lean, serverless AWS footprint** in the Mumba
 ### How We Would Extend on AWS (Future Work — Not Yet Built)
 - **Amazon CloudFront** in front of S3/Amplify for faster edge caching across India.
 - **DynamoDB + Telemetry API (`POST /telemetry`)** to store anonymized fog-sighting pings and crowdsource regional fog alerts.
-- **Amazon SageMaker / S3 training pipeline** to fine-tune YOLO on Indian foggy road datasets including `auto_rickshaw`, stray cattle, and unlit trucks.
+- **Amazon SageMaker / S3 training pipeline** to further expand our fine-tuned YOLO model with `truck`, `auto_rickshaw`, and stray cattle classes.
 
 ---
 
@@ -252,7 +253,7 @@ Fog Copilot intentionally uses a **lean, serverless AWS footprint** in the Mumba
 
 **Vitest** is an automated testing tool that checks our core driving logic in seconds to confirm every rule works as expected before the app runs on the road.
 
-All **111 checks across 13 test suites passed**, verifying:
+All **137 checks across 13 test suites passed**, verifying:
 - **Visibility checks:** Correctly spotting fog levels and failing safe in darkness or glare.
 - **Detection cleanup:** Removing duplicate object boxes and mapping them accurately to the screen.
 - **GPS & road curves:** Calculating speed, direction, and sharp bends ahead.

@@ -1,113 +1,209 @@
-# Setup Guide
+# Fog Copilot: Local Setup Guide
 
-Everything needed to run Fog Copilot locally, test it on a phone, and optionally deploy it to AWS.
-
-For architecture and design details, see the [Design Document](./DESIGN.md).
+How to install, configure and run Fog Copilot on your own machine. The core app runs entirely locally. The AWS pieces (road-bend API, Polly voice clips, hosting) are optional and covered at the end.
 
 ---
 
-## Prerequisites
+## 1. What you need
 
-- **Node.js** 20+ (22.x recommended—matches the Lambda runtime)
-- **pnpm** (`corepack enable`)
-- **Python 3** (only if you want to re-export the YOLO ONNX model)
-- **AWS CLI** (only if deploying to AWS or regenerating Polly voice clips)
+| Tool | Version | Needed for |
+| :-- | :-- | :-- |
+| **Node.js** | 20 LTS or 22 LTS | Everything |
+| **pnpm** | 9 or newer | Everything (the repo is a pnpm workspace) |
+| **Git** | any recent | Cloning |
+| **A modern browser** | Chrome or Edge (recommended), Safari 16.4+ | WebGL2 and WebGPU in Web Workers, camera, GPS |
+| **Python** | 3.9 to 3.12 | *Optional:* re-exporting the YOLO model |
+| **AWS CLI v2** + an AWS account | latest | *Optional:* Polly audio, Road API, deployment |
+| **PowerShell** (Windows) or `pwsh` (macOS/Linux) | 5.1+ / 7+ | *Optional:* the `deploy_*.ps1` scripts |
 
----
-
-## 1. Run Locally
+Enable pnpm through Node's bundled Corepack if you don't have it:
 
 ```bash
+corepack enable
+pnpm --version
+```
+
+---
+
+## 2. Get the code and install
+
+```bash
+git clone https://github.com/lakshyasinghal25/AWS-Winter-Hacks-Fog-Copilot.git Fog-Copilot
+cd Fog-Copilot
 pnpm install
-pnpm dev
 ```
 
-The dev server starts with HTTPS on port `5173` (required for camera and GPS access).
+Project layout (the parts you will touch):
 
-### Test on Your Phone
-1. Connect your phone and computer to the **same Wi-Fi**.
-2. Open `https://<YOUR-PC-IP>:5173` in Chrome on your phone.
-3. Accept the local certificate warning once.
-4. Tap **Load & Cache Model**, allow Camera/GPS permissions, and tap **Start Detection**.
-
-> No camera handy? Switch the video source to **Demo Fog Clip** or **Upload Clip**, and try **Virtual Road** mode to simulate driving on real Indian roads.
-
----
-
-## 2. Build, Test & Lint
-
-```bash
-pnpm build      # Build the web app into app/dist
-pnpm preview    # Preview the production build locally
-pnpm test       # Run automated unit tests (packages/core)
-pnpm lint       # Run ESLint across .ts / .tsx files
+```
+Fog-Copilot/
+├── app/                      Vite + React web app (the UI you run)
+│   └── public/
+│       ├── models/           best_320.onnx            (detector)
+│       ├── audio/{en,hi}/    <messageKey>.mp3            (alert voice clips)
+│       └── videos/           fog_demo.mp4                (optional demo clip)
+├── packages/
+│   ├── contracts/            shared types and interfaces (no runtime code)
+│   └── core/                 risk engine, arbiter, tracker, geometry (+ tests)
+├── services/road-api/        index.mjs, the AWS Lambda for road-bend lookups
+└── scripts/                  export_yolo_onnx.py, gen_audio_polly.ts, deploy_*.ps1
 ```
 
 ---
 
-## 3. Environment Variables (Optional)
+## 3. Add the required assets
 
-Set these in a root `.env` / `.env.local` file (or in Amplify environment variables):
+The app needs the detector model. Audio clips and the demo video are optional.
 
-| Variable | Purpose | Default |
-| :--- | :--- | :--- |
-| `VITE_MODEL_URL` | URL to `yolo11n_320.onnx` (S3, CloudFront, or `/models/yolo11n_320.onnx`) | Default S3 URL in `ap-south-1` |
-| `VITE_ROAD_API_URL` | Deployed Road Bend API endpoint (`POST /road`) | Empty (bend API disabled) |
-| `VITE_DEMO_VIDEO_URL` | URL for the Demo Fog Clip | `/videos/fog_demo.mp4` |
+### 3.1 YOLO model (required)
 
----
-
-## 4. Regenerate the AI Model (Optional)
-
-Only needed if you want to export your own YOLO weights to `app/public/models/yolo11n_320.onnx`:
+The app expects `app/public/models/best_320.onnx`. If it is already in the repo, skip ahead. Otherwise export it:
 
 ```bash
 pip install ultralytics onnx onnxslim
-python scripts/export_yolo_onnx.py
+python scripts/export_yolo_onnx.py            # YOLO11n, 320x320
 ```
 
----
+Run it from the **repo root**, because the script writes to `app/public/models/` relative to the current folder.
 
-## 5. Regenerate Voice Alerts with Amazon Polly (Optional)
+Options:
 
-All 16 English and Hindi clips are already stored in `app/public/audio/en/` and `app/public/audio/hi/`. To rebuild them after editing alert text:
+- `--model yolov8n.pt` exports YOLOv8n instead of YOLO11n.
+- `--half` exports FP16 weights. Use it only if you run on WebGPU.
+- `--imgsz 480` exports at a different size. Note that the script **always saves the file as `best_320.onnx`**, whatever the size. If you change the size, also change `MODEL_INPUT_SIZE` in `app/src/config/modelConfig.ts` to match, because the exported model has a fixed input size.
 
-1. Sign in to AWS CLI (`aws login`).
-2. Run:
+### 3.2 Alert audio (optional)
+
+The app plays pre-recorded English and Hindi clips from `app/public/audio/{en,hi}/<key>.mp3`. If a clip is missing or fails to load, it falls back to the browser's built-in speech, so you can skip this step for local testing.
+
+To generate the clips with Amazon Polly (voice *Kajal*, neural, `en-IN` and `hi-IN`):
 
 ```bash
+aws login                      # or: aws configure   (needs polly:SynthesizeSpeech)
 pnpm dlx tsx scripts/gen_audio_polly.ts
 ```
 
-Uses `ap-south-1` by default (override with `AWS_REGION`).
+The region defaults to `ap-south-1`. Set `AWS_REGION` to change it. The script imports `@aws-sdk/client-polly`, so make sure it is installed in the workspace (`pnpm add -D -w @aws-sdk/client-polly` if it is not).
+
+### 3.3 Demo video (optional)
+
+The **Demo clip** input plays `/videos/fog_demo.mp4`. Either:
+
+- put a foggy dashcam clip at `app/public/videos/fog_demo.mp4`, or
+- set `VITE_DEMO_VIDEO_URL` (see below), or
+- skip it and use **Upload clip** in the UI to pick any MP4 or WebM from your computer.
 
 ---
 
-## 6. Deploy to AWS (Optional, PowerShell)
+## 4. Configuration (environment variables)
 
-All scripts default to Mumbai (`ap-south-1`). Sign in first with `aws login`.
+Everything is optional for a basic local run. Create a file named `.env.local` in the folder that holds the Vite config (normally `app/`). If your Vite config sets `envDir` to the repo root, put it there instead.
 
-### A. Deploy the Road Bend API (Lambda + API Gateway + CloudWatch)
+```ini
+# Where the app downloads the ONNX model from.
+# Leave unset to use the app's default, or force the local file:
+VITE_MODEL_URL=/models/best_320.onnx
+
+# Road-bend API (AWS Lambda behind API Gateway). Leave unset to run without it.
+VITE_ROAD_API_URL=https://<api-id>.execute-api.ap-south-1.amazonaws.com/road
+
+# Demo clip location, if you don't want to use /videos/fog_demo.mp4
+VITE_DEMO_VIDEO_URL=/videos/fog_demo.mp4
+```
+
+Without `VITE_ROAD_API_URL`, the AWS road-context status stays "unavailable". Virtual Road mode still works, because bends are then read from the OpenStreetMap route itself. Live GPS mode has no bend warnings without the API.
+
+Restart the dev server after changing any `VITE_*` value.
+
+---
+
+## 5. Run it
+
+```bash
+pnpm dev
+```
+
+Open the URL it prints (Vite's default is <http://localhost:5173>). The exact script name comes from the root `package.json`. If `pnpm dev` is not defined, run `pnpm --filter app dev`.
+
+### First run, step by step
+
+1. **Model:** open the **Model** section in the right-hand panel and press **Load & cache model**. The chip changes to **Cached**. It downloads once and is then cached in the browser.
+2. **Location source:** pick **Virtual road** (no GPS needed) and choose one of the four Indian road presets, or pick **Live GPS** (needs location permission).
+3. **Video source:** choose **Upload clip**, **Demo clip**, or **Rear camera** (needs camera permission).
+4. Press **Start drive + detection** (or **Start detection**). This click also unlocks browser audio, which is why alerts can play without another tap later.
+5. Open **Live stats** in the header for FPS, prepass time, YOLO time, visibility, speed, heading and the next bend. Tune contrast, gamma, black point and confidence under **Fog tuning**.
+
+Virtual Road mode needs an internet connection. It loads the route from the public OSRM service and the map tiles from OpenStreetMap.
+
+---
+
+## 6. Test on a phone
+
+Browsers only allow camera and location on **HTTPS** pages (and on `localhost`). A plain `http://192.168.x.x:5173` address from your laptop will not work on a phone. Two ways around it:
+
+- **Tunnel:** expose the dev server over HTTPS with a tunnelling tool (for example Cloudflare Tunnel or ngrok) and open that URL on the phone.
+- **Deploy a preview:** use the Amplify deployment in section 8, which is HTTPS by default.
+
+---
+
+## 7. Run the tests
+
+```bash
+pnpm test
+```
+
+This runs the Vitest suites (risk engine, alert arbiter, tracker, geometry, visibility and more) across the workspace. Run it from the repo root.
+
+---
+
+## 8. Optional: deploy to AWS
+
+All scripts are PowerShell and expect to be run **from the repo root**, after `aws login`. If Windows blocks them, allow scripts for the current session first:
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+```
+
+### 8.1 Road-bend API (Lambda + HTTP API)
+
 ```powershell
 .\scripts\deploy_road_api.ps1
 ```
-Copy the `VITE_ROAD_API_URL=...` value printed at the end.
 
-### B. Deploy the Web App & Model (S3 + Amplify Gen 3)
-```powershell
-.\scripts\deploy_aws.ps1 -RoadApiUrl "<VITE_ROAD_API_URL>"
+This creates the IAM role, packages `services/road-api/index.mjs`, creates the `fog-copilot-road` Lambda (Node 22, 7-day log retention), and an HTTP API with a `POST /road` route (throttled to 5 requests per second, burst 10). When it finishes it prints:
+
 ```
-Useful flags:
-- `-UploadModel` — force re-uploading `app/public/models/yolo11n_320.onnx` to S3.
-- `-SkipS3Config` — skip updating bucket policy and CORS.
-- Leave off `-RoadApiUrl` to deploy without the road-bend API.
+VITE_ROAD_API_URL=https://<api-id>.execute-api.ap-south-1.amazonaws.com/road
+```
+
+Copy that line into your `.env.local` to use it locally.
+
+### 8.2 Web app and model hosting (S3 + Amplify Gen 3)
+
+```powershell
+.\scripts\deploy_aws.ps1 -RoadApiUrl "<the URL from 8.1>"
+```
+
+This ensures the S3 bucket (CORS and public read on `models/*`), uploads the ONNX model if it is missing (add `-UploadModel` to force a re-upload), sets `VITE_MODEL_URL` on the Amplify app, runs `pnpm build`, and deploys a preview.
+
+S3 bucket names are global. If you are working from a fork, pass your own: `-BucketName <your-unique-bucket>`. Other parameters (`-Region`, `-AppName`, `-ModelKey`) are documented at the top of the script.
 
 ---
 
-## Troubleshooting
+## 9. Troubleshooting
 
-- **Camera won't open:** Make sure you opened the app over `https://` (not `http://`) and granted browser camera permission.
-- **No sound on mobile:** Audio unlocks on the **Start Detection** tap—check that your phone isn't muted.
-- **Model fails to download:** Check that `VITE_MODEL_URL` is reachable and returns an ONNX binary (not an HTML error page), or place `yolo11n_320.onnx` in `app/public/models/` and point `VITE_MODEL_URL` to `/models/yolo11n_320.onnx`.
-- **Slow detection after deploy:** Open browser DevTools console on the live site and run `window.crossOriginIsolated`. It should print `true` for 4-thread WASM fallback (configured via `customhttp.yml`).
-- **Demo clip missing:** Ensure `app/public/videos/fog_demo.mp4` exists, or set `VITE_DEMO_VIDEO_URL`.
+| Symptom | Likely cause and fix |
+| :-- | :-- |
+| Camera or location prompt never appears | The page is not on HTTPS or `localhost`. See section 6. |
+| Model fails to load or shows a 404 | `best_320.onnx` is missing from `app/public/models/`, or `VITE_MODEL_URL` points to the wrong place. Press **Clear cache**, then **Load & cache model**. |
+| Model loads but detections look random or the page errors | The ONNX input size does not match `MODEL_INPUT_SIZE`. Re-export at the size you configured (section 3.1). |
+| "Demo fog clip not found" | `app/public/videos/fog_demo.mp4` is missing and `VITE_DEMO_VIDEO_URL` is not set. Add the file or use **Upload clip**. |
+| No sound | Press Start at least once (it unlocks audio) and check the tab is not muted. Missing MP3s fall back to browser speech. |
+| Road API shows "unavailable" | `VITE_ROAD_API_URL` is unset, or the call is failing. Open the browser console and look for `[RoadContext]` warnings (timeouts, CORS or HTTP errors). Restart the dev server after changing the variable. |
+| Processing mode says `cpu-fallback` | WebGL2 is not available in workers on this browser or device. It still works, but the prepass is slower. |
+| Map is blank or the route will not load | Virtual Road needs internet for OSRM and OpenStreetMap tiles. The public OSRM server can rate-limit, so wait a moment and retry. |
+| Low FPS | The detector is the bottleneck (the **YOLO** time in **Live stats**). Use Chrome or Edge, close other heavy tabs, and keep the model at 320. |
+
+---
+
+> Fog Copilot is an advisory prototype. It is **not** a certified safety system.
