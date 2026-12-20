@@ -7,7 +7,7 @@
 | **Event**           | WeMakeDevs × AWS Winter Hacks (EVENT 03 Bharat Builds Tour)                               |
 | **Team**            | **peaky-blinders :** Lakshya Singhal (@freestyler) & Pranjal Kabra (@proline) **KB9VNJ** |
 | **Repository**      | **[Fog-Copilot](https://github.com/lakshyasinghal25/AWS-Winter-Hacks-Fog-Copilot)**       |
-| **Live Demo**       | > **TODO(author):** Add deployed AWS Amplify HTTPS URL.                                   |
+| **Live Demo**       | [Fog-Copilot WebApp](https://preview-w7uz--fog-copilot.amplify.app/)                                  |
 | **Demo Video**      | > **TODO(author):** Add walkthrough / demo video URL.                                     |
 | **Setup & Running** | See [Setup Guide](./SETUP.md) for installation and run instructions.                      |
 | **Status**          | Working hackathon prototype (advisory-only; **not** a certified safety system).           |
@@ -141,7 +141,7 @@ If camera/video detection stalls for more than **1 second** while vision mode is
 Fog Copilot splits cleanly into **on-device real-time processing** (everything latency-sensitive or privacy-sensitive) and a **minimal AWS cloud layer** (static hosting, one-time model delivery, pre-generated voice clips, and infrequent road-bend lookups).
 
 
-![Fig : System Overview](diagrams\fog-copilot-architecture.jpg)
+![Fig : System Overview](diagrams/fog-copilot-architecture.jpg)
 
 - The app splits camera video into two background lanes so a slow AI model never freezes the screen. 
 - Lane 1 sharpens contrast and detects vehicles; 
@@ -151,7 +151,7 @@ Fog Copilot splits cleanly into **on-device real-time processing** (everything l
 
 ### 5.2 Pipeline & Timing
 
-![Fig : System Overview](diagrams\fog-copilot-pipeline.jpg)
+![Fig : System Overview](diagrams/fog-copilot-pipeline.jpg)
 
 - **Frame Capture (`frameDispatcher.ts`):** Grabs the newest camera frame and skips frames instead of queuing them.
 - **Detection Lane (`detection.worker.ts` & `yoloPostprocess.ts`):** Runs off the main thread—sharpens contrast & letterboxes to `320×320` on WebGL2, runs **YOLO11n** (WebGPU or WASM fallback), and c**leans up duplicate boxes** (via NMS - Non-Maximum Suppression).
@@ -216,7 +216,7 @@ All 12 shared data shapes and component interfaces plus API payloads live in `pa
 
 Fog Copilot intentionally uses a **lean, serverless AWS footprint** in the Mumbai region (**`ap-south-1`**) to keep latency low for Indian users, privacy intact, and operating costs minimal. Every camera frame stays on the phone; AWS handles only what belongs in the cloud.
 
-![Fig : System Overview](diagrams\fog-copilot-aws-setup.jpg)
+![Fig : System Overview](diagrams/fog-copilot-aws-setup.jpg)
 
 | AWS Service                          | Why It Fits                                                                                                                                  |
 | :----------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------- |
