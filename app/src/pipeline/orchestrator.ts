@@ -167,9 +167,9 @@ export class Orchestrator {
 
       if (msg.type === 'VISIBILITY_RESULT') {
         this.latestVis = msg.result;
-        if (msg.debug) {
-          console.log('[vis]', msg.result.band, msg.debug.fogScore.toFixed(2), msg.debug.features);
-        }
+        // if (msg.debug) {
+        //   console.log('[vis]', msg.result.band, msg.debug.fogScore.toFixed(2), msg.debug.features);
+        // }
         this.events.onVisibilityResult(msg.result);
       } else {
         this.events.onError(`Visibility worker: ${msg.message}`);
@@ -449,7 +449,7 @@ export class Orchestrator {
       ? { ...this.latestVehicle, t: this.vehicleAt }
       : { t: now, lat: 0, lon: 0, speedMps: null, headingDeg: null, accuracyM: 0, source: 'derived' };
 
-    const assessment = this.riskEngine.assess({
+    var riskEngineInput = {
       objects: this.tracker.latest(),
       vis: this.latestVis ?? { frameId: 0, t: now, band: 'unknown', confidence: 0, inferMs: 0 },
       vehicle,
@@ -459,7 +459,13 @@ export class Orchestrator {
       // No camera running (virtual drive without video): never report a sensor failure.
       // Otherwise count from pipeline start until the first detection arrives.
       lastDetectionTime: this.visionActive ? (this.lastDetectionT ?? this.startedAt) : now,
-    });
+    };
+
+    console.log('[RiskInput]', riskEngineInput);
+
+    const assessment = this.riskEngine.assess(riskEngineInput);
+
+    console.log('[RiskOutput]', assessment);
     // The arbiter decides whether this assessment becomes an alert.
     const alert = this.arbiter?.push(assessment);
     if (alert) {
