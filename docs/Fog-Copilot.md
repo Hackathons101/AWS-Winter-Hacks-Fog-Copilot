@@ -7,18 +7,18 @@
 | **Event**           | WeMakeDevs × AWS Winter Hacks (EVENT 03 Bharat Builds Tour)                               |
 | **Team**            | **peaky-blinders :** Lakshya Singhal (@freestyler) & Pranjal Kabra (@proline) **KB9VNJ** |
 | **Repository**      | **[Fog-Copilot](https://github.com/lakshyasinghal25/AWS-Winter-Hacks-Fog-Copilot)**       |
-| **Live Demo**       | [Fog-Copilot WebApp](https://preview-w7uz--fog-copilot.amplify.app/)                                  |
+| **Live Demo**       | [Fog-Copilot WebApp](https://preview-w7uz--fog-copilot.amplify.app/) [TODO update this link]                                  |
 | **Demo Video**      | > **TODO(author):** Add walkthrough / demo video URL.                                     |
 | **Setup & Running** | See [Setup Guide](./SETUP.md) for installation and run instructions.                      |
 | **Status**          | Working hackathon prototype (advisory-only; **not** a certified safety system).           |
 
 ---
 
-## 1. Abstract
+## 1. Introduction
 
 **Fog Copilot** turns a smartphone browser into a real-time, advisory-only driving assistant. 
 
-All video analysis stays on the phone:  Two lips that sharpens the frames before an on-device detector spots vehicles and pedestrians and a separate background loop estimates fog severity.
+All video analysis stays on the phone:  Two lips that sharpens the frames before an on-device detector spots vehicles and pedestrians and a separate background loop estimates fog severity. [What does this line mean?]
 
 A deterministic safety engine compares stopping distance against visible distance, approaching lead vehicles, and sharp road bends ahead. 
 Short English  and Hindi audio clips warn drivers hands-free.
@@ -38,9 +38,9 @@ In winters, when drivers cannot see past a short wall of white haze, they often 
 - **Map apps miss live fog:** Navigation apps track traffic and turns, not how thick the fog actually is in front of your windshield relative to your braking distance.
 - **Visual-only tools distract drivers:** Drivers need brief, hands-free audio cues - available in **Hindi and English**.
 - **Indian conditions are underserved:** Standard datasets rarely cover mixed traffic (two-wheelers, auto-rickshaws, stray animals).
-- **Cloud video fails on highways:** Streaming live video adds latency, drains mobile data, compromises privacy, and breaks in rural dead zones.
+- **Cloud video fails on highways and mountains:** Streaming live video adds latency, drains mobile data, compromises privacy, and breaks in rural dead zones.
 
-### Our Design
+### Our Solution
 
 - **Affordable & Accessible:** Runs inside a standard mobile web browser on an existing smartphone—no custom sensor box, no app-store barrier.
 - **Low Latency, On-Device Privacy:** Runs video preprocessing, object detection, and visibility estimation locally in background browser threads; raw camera frames never leave the device.
@@ -49,7 +49,7 @@ In winters, when drivers cannot see past a short wall of white haze, they often 
 - **Lean, Resilient Cloud:** Offloads only what the phone genuinely benefits from—initial model weight delivery, static hosting, pre-generated voice clips, and lightweight road-geometry queries with graceful offline fallback.
 ---
 
-## 3. Product Walkthrough
+## 3. Product Walkthrough [Move this after section 7?]
 
 ### 3.1 Loading & Caching the Model Weights
 The app points to the ONNX (Open Neural Network Exchange—a portable AI model format) model hosted on Amazon S3 (with a local fallback).
@@ -149,6 +149,7 @@ Fog Copilot splits cleanly into **on-device real-time processing** (everything l
 - GPS tracks speed and asks an AWS function about sharp curves ahead. 
 - The risk engine compares stopping distance against visible distance and plays a short warning if needed.
 
+[LATENCY]
 ### 5.2 Pipeline & Timing
 
 ![Fig : System Overview](diagrams/fog-copilot-pipeline.jpg)
@@ -158,7 +159,7 @@ Fog Copilot splits cleanly into **on-device real-time processing** (everything l
 - **Visibility Lane (`visibility.worker.ts`):** Runs independently at **4 Hz** (`250 ms`) on a tiny `160×120` frame to classify fog (`Low`, `Medium`, `High`, or `Unknown`).
 - **Virtual Drive (`virtualDriveSource.ts`):** Smooths the map arrow and emits vehicle position updates. _(In live mode, GPS replaces this.)_
 - **Road Bend Lookup (`roadContextProvider.ts` → `index.mjs`):** Calls AWS Lambda only when you move **≥ 50 m**, turn **≥ 25°**, or after **12 s** (4.5 s timeout);
-- **Lead Tracking (`liteTracker.ts`):** Runs on each detection result inside `orchestrator.ts` to watch if the closest in-lane vehicle is growing across a 5-frame window.
+- **Lead Tracking (`liteTracker.ts`):** Runs on each detection result inside `orchestrator.ts` to watch if the closest in-lane vehicle is growing across a frame window.
 - **Risk Engine (`riskEngine.ts`):** Ticks independently combining detections, fog level, speed, and upcoming bends into a single prioritized risk warning.
 
 ### 5.3 Key Components
@@ -177,6 +178,7 @@ Fog Copilot splits cleanly into **on-device real-time processing** (everything l
 #### Vehicle & Road Context
 - **Speed & Direction:** When a phone's browser only shares location without speed or direction, it automatically calculates them from your movement—while filtering out minor GPS drift.
 - **Sharp Bend Detection:** Matches your car's position and direction to the nearest road ahead, measures upcoming curves along the route.
+
 #### Tracking
 Without stereo cameras or LiDAR, `LiteTracker` uses a lightweight monocular heuristic:
 - **In-Path Detection:** Checks whether an object's base falls inside the lane area directly ahead of your car.
@@ -212,7 +214,7 @@ All 12 shared data shapes and component interfaces plus API payloads live in `pa
 
 ---
 
-## 6. Why AWS
+## 6. Why AWS ?
 
 Fog Copilot intentionally uses a **lean, serverless AWS footprint** in the Mumbai region (**`ap-south-1`**) to keep latency low for Indian users, privacy intact, and operating costs minimal. Every camera frame stays on the phone; AWS handles only what belongs in the cloud.
 
