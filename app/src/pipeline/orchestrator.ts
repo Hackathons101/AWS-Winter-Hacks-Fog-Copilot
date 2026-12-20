@@ -28,14 +28,17 @@ import type {
 import { FrameDispatcher } from './frameDispatcher';
 import { DEFAULT_ROAD_API_URL } from '../config/store';
 import { AwsRoadContextProvider } from '../inputs/roadContextProvider';
-import type { Alert, AlertArbiter, AudioEngine, RiskEngine, Tracker } from '@fog/contracts';
-import { LiteTracker, DefaultRiskEngine } from '@fog/core';
+import type { Alert, AudioEngine, RiskEngine, Severity, Tracker } from '@fog/contracts';
+import { LiteTracker, DefaultRiskEngine, type ActiveAlertArbiter } from '@fog/core';
 import { DEFAULT_RISK_CONFIG } from '../config/riskConfig';
 
 export type { InputSourceMode };
 export type GpsMode = 'gps' | 'virtual' | 'off';
 
 const RISK_TICK_MS = 100; // 10 Hz
+const ALERT_RANK: Record<Severity, number> = { none: 0, info: 1, caution: 2, critical: 3 };
+/** Used only if audio.play() does not return a promise, so the clip's end is unknown. */
+const FALLBACK_CLIP_MS = 2500;
 
 /** Read by the dispatcher on every frame, so changes apply without restarting the loop. */
 export interface RuntimeSettings {
@@ -61,8 +64,8 @@ export interface OrchestratorEvents {
   onVehicleState?(state: VehicleState): void;
   onError(message: string): void;
   onRoadContext?(context: RoadContext): void;
-  /** Fired when the alert arbiter turns a risk assessment into an alert. */
-  onAlert?(alert: Alert): void;
+  /** Fired whenever the set of on-screen alerts changes (new alert, expiry, popped by a higher rank, stop). */
+  onAlerts?(alerts: Alert[]): void;
 }
 
 export interface LoadModelOptions {
@@ -91,12 +94,15 @@ export class Orchestrator {
   private detectionSeq = 0;
   private riskTimer: number | null = null;
   private visionActive = false; // camera/video + detection running
+  private lastAlertKey = ''; // ids of the alerts last sent to the UI
+  private spokenAlertIds = new Set<string>(); // alerts whose audio has started
+  private playingAlert: Alert | null = null; // the alert whose clip is playing now
 
   constructor(
     private readonly events: OrchestratorEvents,
     private readonly getSettings: () => RuntimeSettings,
     /** Receives every 10 Hz RiskAssessment. Optional until the arbiter exists. */
-    private readonly arbiter: AlertArbiter | null = null,
+    private readonly arbiter: ActiveAlertArbiter | null = null,
     /** Plays alerts. Created by the app and unlocked on the Start tap. */
     private readonly audio: AudioEngine | null = null
   ) {}
@@ -461,24 +467,77 @@ export class Orchestrator {
       lastDetectionTime: this.visionActive ? (this.lastDetectionT ?? this.startedAt) : now,
     };
 
-    console.log('[RiskInput]', riskEngineInput);
+    // console.log('[RiskInput]', riskEngineInput);
 
     const assessment = this.riskEngine.assess(riskEngineInput);
 
-    console.log('[RiskOutput]', assessment);
+    if(assessment.severity === 'info') console.log('[RiskOutput]', assessment);
     // The arbiter decides whether this assessment becomes an alert.
-    const alert = this.arbiter?.push(assessment);
-    if (alert) {
-      this.audio?.play(alert);
-      this.events.onAlert?.(alert);
+    this.arbiter?.push(assessment);
+    const active = this.arbiter?.active(now) ?? [];
+    this.publishAlerts(active);
+    this.pumpAudio(active);
+  }
+
+  /** Sends the on-screen alert list to the UI, only when it actually changed. */
+  private publishAlerts(active: Alert[]): void {
+    const key = active.map((a) => a.id).join(',');
+    if (key === this.lastAlertKey) return;
+    this.lastAlertKey = key;
+    this.events.onAlerts?.(active);
+  }
+
+  /**
+   * Audio follows the on-screen list, which is already ordered by (rank, arrival) and already
+   * drops expired and popped alerts. One clip at a time: when nothing is playing, voice the
+   * first active alert that hasn't been voiced yet. A clip is cut only when a higher-rank
+   * alert is waiting.
+   */
+  private pumpAudio(active: Alert[]): void {
+    const audio = this.audio;
+    if (!audio) return;
+
+    // Ids never come back once they leave the active list, so forget them
+    for (const id of this.spokenAlertIds) {
+      if (!active.some((a) => a.id === id)) this.spokenAlertIds.delete(id);
     }
+
+    const next = active.find((a) => !this.spokenAlertIds.has(a.id));
+    if (this.playingAlert) {
+      const outranked =
+        next !== undefined &&
+        ALERT_RANK[next.severity] > ALERT_RANK[this.playingAlert.severity];
+      if (!outranked) return; // let the current clip finish
+      audio.stopAll();
+      this.playingAlert = null;
+    }
+    if (!next) return;
+
+    this.spokenAlertIds.add(next.id);
+    this.playingAlert = next;
+    const done = () => {
+      if (this.playingAlert === next) this.playingAlert = null;
+    };
+    let result: unknown;
+    try {
+      result = audio.play(next);
+    } catch {
+      done();
+      return;
+    }
+    if (result instanceof Promise) result.then(done, done);
+    else window.setTimeout(done, FALLBACK_CLIP_MS);
   }
 
   public stop(): void {
     this.stopRiskLoop();
     this.visionActive = false;
+    this.playingAlert = null;
+    this.spokenAlertIds.clear();
     this.audio?.stopAll();
     this.arbiter?.reset?.();
+    this.lastAlertKey = '';
+    this.events.onAlerts?.([]);
     this.tracker.reset();
     this.latestVis = null;
     this.visibilityWorker?.postMessage({type : 'RESET_VISIBILITY'})
