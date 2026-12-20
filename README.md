@@ -2,7 +2,7 @@
 
 A phone-browser driving assistant for foggy Indian roads. It spots hazards ahead, estimates fog visibility, checks upcoming sharp bends, and plays hands-free voice alerts—while keeping all camera video on your device.
 
-> **Demo Video:** [Add demo video link here]  
+> **Demo Video:** [Demo Video](https://www.youtube.com/watch?v=Ziv8sWFkb-s)  
 > **Live App:** [Fog-Copilot](https://preview-w7uz--fog-copilot.amplify.app/)  
 > **Docs:** [Design Document](./docs/Fog-Copilot.md)  ;  [Setup Guide](./docs/Setup.md)
 
