@@ -105,6 +105,34 @@ code {
   flex: none;
 }
 
+.hud-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.audio-language-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.audio-language-label {
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.audio-language-toggle {
+  flex: none;
+}
+
+.audio-language-toggle .btn {
+  flex: none;
+  min-width: 42px;
+}
+
 .stats-menu > summary {
   display: inline-flex;
   align-items: center;
@@ -159,6 +187,16 @@ code {
   .stats-panel {
     grid-template-columns: repeat(2, 1fr);
     left: 0;
+  }
+}
+
+@media (max-width: 520px) {
+  .hud-header {
+    flex-wrap: wrap;
+  }
+
+  .hud-header-actions {
+    margin-left: auto;
   }
 }
 
