@@ -701,9 +701,9 @@ export function App() {
             </section>
 
             {/* Fog tuning */}
-            <details className="panel" open>
+            <details className="panel">
               <summary>
-                <span className="panel-title">Fog tuning</span>
+                <span className="panel-title">Fog Pre-process Tuning</span>
               </summary>
               <div className="panel-body">
                 <label className="checkbox-row">
