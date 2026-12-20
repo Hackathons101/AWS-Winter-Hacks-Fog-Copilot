@@ -15,6 +15,8 @@ const STALE_AFTER_MS = 15_000;
 const EXPIRE_AFTER_MS = 30_000;
 const FETCH_TIMEOUT_MS = 4_500;
 const MAX_GPS_ACCURACY_M = 50;
+const BACKOFF_BASE_MS = 2_000; // wait after the 1st failure, doubling each time
+const BACKOFF_MAX_MS = 30_000;
 
 interface CachedResult {
   t: number;
@@ -28,6 +30,9 @@ export class AwsRoadContextProvider implements RoadContextProvider {
   private last: CachedResult | null = null;
   private inFlight = false;
   private controller: AbortController | null = null;
+  private failures = 0; // consecutive failed fetches
+  private retryAt = 0; // performance.now() before which we won't try again
+  private warnedNoUrl = false;
 
   constructor(private readonly apiUrl: string) {}
 
@@ -36,10 +41,16 @@ export class AwsRoadContextProvider implements RoadContextProvider {
     this.controller = null;
     this.inFlight = false;
     this.last = null;
+    this.failures = 0;
+    this.retryAt = 0;
   }
 
   public async get(v: VehicleState): Promise<RoadContext> {
     if (!this.apiUrl) {
+      if (!this.warnedNoUrl) {
+        this.warnedNoUrl = true;
+        console.warn('[RoadContext] No road API URL configured, so road context stays unavailable.');
+      }
       return { t: v.t, status: 'unavailable', nextBend: null };
     }
 
@@ -48,7 +59,10 @@ export class AwsRoadContextProvider implements RoadContextProvider {
       (v.source === 'replay' || v.accuracyM <= MAX_GPS_ACCURACY_M);
 
     const shouldFetch =
-      canFetchHeading && !this.inFlight && this.needsRefresh(v);
+      canFetchHeading &&
+      !this.inFlight &&
+      performance.now() >= this.retryAt &&
+      this.needsRefresh(v);
 
     if (shouldFetch) {
       await this.fetchRoad(v);
@@ -95,7 +109,10 @@ export class AwsRoadContextProvider implements RoadContextProvider {
       });
       if (!res.ok) throw new Error(`Road API HTTP ${res.status}`);
       const data = (await res.json()) as RoadContextResponse;
+      if (this.controller !== controller) return; // reset() ran while we were waiting
 
+      this.failures = 0;
+      this.retryAt = 0;
       this.last = {
         t: v.t,
         lat: v.lat,
@@ -103,14 +120,29 @@ export class AwsRoadContextProvider implements RoadContextProvider {
         headingDeg: v.headingDeg,
         nextBend: data.nextBend ?? null,
       };
-    } catch {
+    } catch (err) {
       // Keep this.last so buildContext degrades gracefully to 'stale' / 'unavailable'.
+      if (this.controller === controller) {
+        this.failures++;
+        const waitMs = Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** (this.failures - 1));
+        this.retryAt = performance.now() + waitMs;
+        const reason =
+          err instanceof DOMException && err.name === 'AbortError'
+            ? `timed out after ${FETCH_TIMEOUT_MS} ms`
+            : err instanceof Error
+              ? err.message
+              : String(err);
+        console.warn(
+          `[RoadContext] fetch failed (${reason}); attempt ${this.failures}, retrying in ${Math.round(waitMs / 1000)} s`
+        );
+      }
     } finally {
       window.clearTimeout(timeoutId);
+      // Only touch shared state if reset() hasn't already replaced this request
       if (this.controller === controller) {
         this.controller = null;
+        this.inFlight = false;
       }
-      this.inFlight = false;
     }
   }
 

@@ -18,6 +18,25 @@ const run = (o: {
   });
 
 describe('DefaultRiskEngine', () => {
+  it('stores the latest visibility result', () => {
+    const engine = new DefaultRiskEngine();
+    const firstVisibility = makeVis('medium');
+    const currentVisibility = makeVis('low');
+    const input = {
+      objects: [],
+      vehicle: makeVehicle(40, NOW),
+      road: makeRoad(),
+      cfg: makeCfg(),
+      now: NOW,
+      lastDetectionTime: NOW,
+    };
+
+    expect(engine.currentVisibility).toBeNull();
+    engine.assess({ ...input, vis: firstVisibility });
+    engine.assess({ ...input, vis: currentVisibility });
+    expect(engine.currentVisibility).toBe(currentVisibility);
+  });
+
   it('nominal when nothing fires', () => {
     const r = run();
     expect(r).toMatchObject({ severity: 'none', reason: 'nominal', hazards: [], visibleDistM: 150 });

@@ -1,0 +1,86 @@
+/* Alerts: pop-ups stacked at the bottom of the video canvas, highest rank on top.
+   Append this to styles.css (it replaces the earlier alert-toast rules; .alert-banner is no
+   longer used). Each toast fades in, holds, then fades out over its own ttl (--ttl is set
+   per alert), and is removed from the DOM when the arbiter drops it. */
+
+.alert-stack {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 62px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.alert-toast {
+  max-width: min(420px, 100%);
+  padding: 7px 14px;
+  border-radius: 999px;
+  font-size: 0.86rem;
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: center;
+  color: #e0f2fe;
+  background: rgba(3, 105, 161, 0.92);
+  border: 1px solid rgba(125, 211, 252, 0.45);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(6px);
+  opacity: 0;
+  animation: alertToast var(--ttl, 3000ms) ease-in-out forwards;
+}
+
+/* Higher rank = louder colour and larger text */
+.alert-toast.caution {
+  font-size: 1rem;
+  color: #fff;
+  background: rgba(180, 83, 9, 0.95);
+  border-color: rgba(253, 186, 116, 0.55);
+}
+
+.alert-toast.critical {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: #fff;
+  background: rgba(185, 28, 28, 0.96);
+  border-color: rgba(252, 165, 165, 0.6);
+}
+
+@keyframes alertToast {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  10% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  82% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .alert-toast {
+    animation-name: alertToastFade;
+  }
+
+  @keyframes alertToastFade {
+    0%,
+    100% {
+      opacity: 0;
+    }
+    10%,
+    82% {
+      opacity: 1;
+    }
+  }
+}

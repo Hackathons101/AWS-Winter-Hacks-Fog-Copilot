@@ -15,7 +15,7 @@ export interface TrackedObject {
 
 export interface RiskAssessment {
   t: Ms; severity: Severity;
-  reason: 'speed_vs_visibility' | 'hazard_ahead' | 'stopped_vehicle' | 'bend_ahead' | 'sensor_failure' | 'nominal';
+  reason: 'speed_vs_visibility' | 'hazard_ahead' | 'stopped_object' | 'bend_ahead' | 'sensor_failure' | 'nominal';
   stoppingDistM: number; visibleDistM: number; suggestedSpeedKmh?: number; hazards: TrackedObject[];
 }
 
