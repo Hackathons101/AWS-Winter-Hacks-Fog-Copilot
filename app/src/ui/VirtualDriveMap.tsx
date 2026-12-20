@@ -20,6 +20,8 @@ interface VirtualDriveMapProps {
   speedKmh: number;
   roadContext: RoadContext | null;
   roadContextEnabled: boolean;
+  /** Reports the next bend found on the OSM route so the page header can show it too. */
+  onBendChange?: (bend: RouteBend | null) => void;
 }
 
 function compassLabel(deg: number): string {
@@ -69,7 +71,15 @@ export const VirtualDriveMap = React.forwardRef<
   VirtualDriveMapHandle,
   VirtualDriveMapProps
 >(function VirtualDriveMap(
-  { route, isLoading, isRunning, speedKmh, roadContext, roadContextEnabled },
+  {
+    route,
+    isLoading,
+    isRunning,
+    speedKmh,
+    roadContext,
+    roadContextEnabled,
+    onBendChange,
+  },
   ref
 ) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -87,6 +97,10 @@ export const VirtualDriveMap = React.forwardRef<
   const [isFollowing, setIsFollowing] = useState(true);
   const [liveSnap, setLiveSnap] = useState<VirtualMotionSnapshot | null>(null);
   const [routeBend, setRouteBend] = useState<RouteBend | null>(null);
+
+  useEffect(() => {
+    onBendChange?.(routeBend);
+  }, [routeBend, onBendChange]);
 
   // Initialize Leaflet map once
   useEffect(() => {
@@ -300,77 +314,78 @@ export const VirtualDriveMap = React.forwardRef<
     <div className="virtual-map-shell">
       <div ref={containerRef} className="virtual-map-canvas" />
 
-      {/* Google Maps-style Top-Left Turn / Bend Banner */}
-      <div className={`nav-banner ${bannerClass}`}>
-        <div className="nav-banner-icon" aria-hidden="true">
-          {displayBend ? (
-            <svg viewBox="0 0 36 36" width="30" height="30">
-              <path
-                d="M11 30 L11 19 C11 12 16 9 23 9 L26 9"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="3.6"
-                strokeLinecap="round"
-              />
-              <path
-                d="M21 4 L27.5 9 L21 14"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="3.2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          ) : (
-            <svg viewBox="0 0 36 36" width="30" height="30">
-              <path
-                d="M18 30 L18 8"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="3.6"
-                strokeLinecap="round"
-              />
-              <path
-                d="M11 14 L18 6.5 L25 14"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="3.2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          )}
-        </div>
-        <div className="nav-banner-copy">
-          <div className="nav-banner-title">
-            {isLoading
-              ? 'Loading OpenStreetMap road...'
-              : displayBend
-                ? `${displayBend.distanceM} m · ${isSharp ? 'Sharp Bend' : 'Curve Ahead'}`
-                : 'Straight Road Ahead'}
+      {/* Top-left stack: bend banner + road identity (never overlap) */}
+      <div className="nav-top">
+        <div className={`nav-banner ${bannerClass}`}>
+          <div className="nav-banner-icon" aria-hidden="true">
+            {displayBend ? (
+              <svg viewBox="0 0 36 36" width="30" height="30">
+                <path
+                  d="M11 30 L11 19 C11 12 16 9 23 9 L26 9"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="3.6"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M21 4 L27.5 9 L21 14"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="3.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            ) : (
+              <svg viewBox="0 0 36 36" width="30" height="30">
+                <path
+                  d="M18 30 L18 8"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="3.6"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M11 14 L18 6.5 L25 14"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="3.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            )}
           </div>
-          <div className="nav-banner-sub">
-            {displayBend
-              ? `Radius R=${displayBend.radiusM} m · ${bendSourceLabel}`
-              : route
-                ? `No sharp curves in 400 m · ${bendSourceLabel}`
-                : 'Select an Indian road preset'}
+          <div className="nav-banner-copy">
+            <div className="nav-banner-title">
+              {isLoading
+                ? 'Loading OpenStreetMap road...'
+                : displayBend
+                  ? `${displayBend.distanceM} m · ${isSharp ? 'Sharp Bend' : 'Curve Ahead'}`
+                  : 'Straight Road Ahead'}
+            </div>
+            <div className="nav-banner-sub">
+              {displayBend
+                ? `Radius R=${displayBend.radiusM} m · ${bendSourceLabel}`
+                : route
+                  ? `No sharp curves in 400 m · ${bendSourceLabel}`
+                  : 'Select an Indian road preset'}
+            </div>
           </div>
         </div>
+
+        {route && (
+          <div className="nav-route-card">
+            <div className="nav-route-name">{route.preset.name}</div>
+            <div className="nav-route-meta">
+              {route.preset.location} · {distanceKm} km driven
+              {loopCount > 1 ? ` · Loop ${loopCount}` : ''}
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* Top-Right Road Identity Card */}
-      {route && (
-        <div className="nav-route-card">
-          <div className="nav-route-name">{route.preset.name}</div>
-          <div className="nav-route-meta">
-            {route.preset.location} · {distanceKm} km driven
-            {loopCount > 1 ? ` · Loop ${loopCount}` : ''}
-          </div>
-        </div>
-      )}
-
-      {/* Bottom-Left Floating Speedometer + API Status */}
+      {/* Bottom-left: speedometer + status */}
       <div className="nav-bottom-left">
         <div className="nav-speed-badge">
           <span className="nav-speed-val">{activeSpeed}</span>
@@ -401,7 +416,7 @@ export const VirtualDriveMap = React.forwardRef<
         </div>
       </div>
 
-      {/* Recenter button when user manually pans */}
+      {/* Recenter button when the user pans away */}
       {!isFollowing && (
         <button className="nav-recenter-btn" onClick={handleRecenter}>
           Recenter
