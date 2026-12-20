@@ -8,7 +8,7 @@
 | **Team**            | **peaky-blinders :** Lakshya Singhal (@freestyler) & Pranjal Kabra (@proline) **KB9VNJ** |
 | **Repository**      | **[Fog-Copilot](https://github.com/lakshyasinghal25/AWS-Winter-Hacks-Fog-Copilot)**       |
 | **Live Demo**       | [Fog-Copilot WebApp](https://preview-w7uz--fog-copilot.amplify.app/)                                  |
-| **Demo Video**      | > **TODO(author):** Add walkthrough / demo video URL.                                     |
+| **Demo Video**      | [Demo Video](https://www.youtube.com/watch?v=Ziv8sWFkb-s)                                     |
 | **Setup & Running** | See [Setup Guide](./SETUP.md) for installation and run instructions.                      |
 | **Status**          | Working hackathon prototype (advisory-only; **not** a certified safety system).           |
 
